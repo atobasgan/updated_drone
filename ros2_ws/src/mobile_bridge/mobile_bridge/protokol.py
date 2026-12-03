@@ -15,7 +15,8 @@ Telefon -> köprü                         Köprü -> telefon
   <ikili ses parçaları>                    duyuldu {id, metin, kaynak, stt_ms}
   ptt_bitti {id, parca_sayisi}             anlasilmadi {id, sebep}
   ptt_iptal {id}                           geri_bildirim {id?, durum, mesaj}
-  acil_dur {}                              hata {id?, kod, mesaj}
+  iptal {id}  (komut gelmeden vazgeç)      hata {id?, kod, mesaj}
+  acil_dur {}
 
 geri_bildirim.durum: yurutuyor | tamamlandi | reddedildi | hata | bilgi | acil_dur | telsiz_koptu
 Telefon ROS'u, topic adlarını ya da executor'ın durum adlarını BİLMEZ; çeviri burada yapılır.

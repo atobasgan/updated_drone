@@ -23,7 +23,10 @@ from mobile_bridge.ws import kabul_anahtari, sunucu_baslat  # noqa: E402
 # ------------------------------------------------------------------ sahte ROS ve telefon
 class SahteRos:
     def __init__(self):
-        self.metinler, self.sesler, self.acil = [], [], 0
+        self.metinler, self.sesler, self.acil, self.iptal = [], [], 0, 0
+
+    def iptal_yayinla(self):
+        self.iptal += 1
 
     def metin_yayinla(self, metin):
         self.metinler.append(metin)
@@ -208,6 +211,36 @@ def test_parser_cevap_vermezse_zaman_asimi():
     calistir(s, komut_bekleme_s=0.2)
 
 
+def test_zaman_asiminda_parser_iptal_edilir():
+    async def s(port, kopru, ros):
+        t = await Telefon().baglan(port)
+        await t.merhaba()
+        t.yolla('metin', id=4, metin='karmaşık cümle')
+        await t.bekle('anlasilmadi', zaman=3)
+        assert ros.iptal == 1          # geç gelen LLM cevabı yürütülmesin
+    calistir(s, komut_bekleme_s=0.2)
+
+
+def test_telefon_iptali_yalnizca_komut_gelmeden_gecerli():
+    async def s(port, kopru, ros):
+        t = await Telefon().baglan(port)
+        await t.merhaba()
+        t.yolla('metin', id=5, metin='karmaşık cümle')
+        await bir_an()
+        t.yolla('iptal', id=5)
+        await bir_an()
+        assert ros.iptal == 1 and kopru.aktif is None
+        # komut geldikten sonra 'iptal' drone'u durdurmaz (o iş ACİL DUR'un)
+        t.yolla('metin', id=6, metin='kalk')
+        await bir_an()
+        kopru.ros_komut([{'komut': 'kalk'}], 'kalk', 'hizli_yol', False)
+        await t.bekle('komut')
+        t.yolla('iptal', id=6)
+        await bir_an()
+        assert ros.iptal == 1 and kopru.aktif is not None and ros.acil == 0
+    calistir(s)
+
+
 def test_kendi_acil_mesaji_komut_sayilmaz():
     async def s(port, kopru, ros):
         t = await Telefon().baglan(port)
@@ -227,7 +260,7 @@ def test_acil_dur_onayi_ve_zaman_asimi():
         await t.merhaba()
         t.yolla('acil_dur')
         await bir_an()
-        assert ros.acil == 1
+        assert ros.acil == 1 and ros.iptal == 1        # parser'daki bekleyen cümle de iptal
         kopru.ros_geri_bildirim('ACIL_DURDURULDU', 'Acil durdurma tetiklendi. Drone sabitlendi.')
         assert (await t.al()) == {'tip': 'geri_bildirim', 'acil': True, 'durum': 'acil_dur',
                                   'mesaj': 'Acil durdurma tetiklendi. Drone sabitlendi.'}
@@ -313,7 +346,7 @@ def test_operator_koparsa_drone_durur_izleyiciye_bildirilir():
         a.kapat()
         m = await b.bekle('geri_bildirim')
         assert m['durum'] == 'telsiz_koptu'
-        assert ros.acil == 1 and kopru.operator is None
+        assert ros.acil == 1 and ros.iptal == 1 and kopru.operator is None
     calistir(s)
 
 

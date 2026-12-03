@@ -71,7 +71,13 @@ class SohbetKontrolcusu extends ChangeNotifier {
   SohbetMesaji? _akan;
   int _sayac = 0;
 
-  bool get bekliyor => _akan != null;
+  /// Akan cevaba ilk adım geldi mi (komut anlaşıldı, drone yürütüyor)?
+  bool _kabulEdildi = false;
+
+  /// Yalnızca komut ANLAŞILANA kadar true. Drone yürütürken false: mikrofon ve gönder
+  /// açık kalır, operatör uçuş sırasında "dur" ya da yeni komut verebilir; cevap
+  /// baloncuğu ise görev bitene kadar akmaya devam eder.
+  bool get bekliyor => _akan != null && !_kabulEdildi;
 
   Future<void> _internetiKontrolEt() async {
     final yeni = await _internetKontrolu();
@@ -236,6 +242,15 @@ class SohbetKontrolcusu extends ChangeNotifier {
     metin.clear();
     uyari = null;
 
+    // Önceki görev hâlâ yürütülüyorsa onun baloncuğunu kapat: yeni komut onun yerine
+    // geçer (executor yeni listeyle eskisini iptal eder ya da "sonra ..." ile sıraya ekler).
+    final onceki = _akan;
+    if (onceki != null) {
+      await _abonelik?.cancel();
+      _bitir(onceki, MesajDurumu.tamam);
+    }
+    _kabulEdildi = false;
+
     final id = '${DateTime.now().microsecondsSinceEpoch}_${_sayac++}';
     final soru = SohbetMesaji(id: 'k$id', rol: MesajRolu.kullanici, satirlar: [temiz], kaynak: kaynak);
     final cevap = SohbetMesaji(id: 'a$id', rol: MesajRolu.asistan, durum: MesajDurumu.akiyor);
@@ -252,6 +267,7 @@ class SohbetKontrolcusu extends ChangeNotifier {
     var yeniSatir = true;
     _abonelik = servis.gonder(id: id, mesaj: temiz, kaynak: kaynak).listen(
       (o) {
+        if (_akan == cevap && (o is AdimOlayi || o is ParcaOlayi)) _kabulEdildi = true;
         switch (o) {
           case AdimOlayi(:final metin):
             _oku(cevap); // önceki adım tamamlandı: seslendir
@@ -325,7 +341,9 @@ class SohbetKontrolcusu extends ChangeNotifier {
     unawaited(_kaydet());
   }
 
-  /// Cevabı yazmayı durdur (ChatGPT'deki "durdur" düğmesi).
+  /// ■ düğmesi: henüz ANLAŞILMAMIŞ komuttan vazgeç. Servis köprüye 'iptal' yollar,
+  /// parser'daki cümle yürütülmez. (Düğme yalnızca [bekliyor] iken görünür; drone
+  /// yürütürken durdurmak için ACİL DUR ya da "dur" komutu kullanılır.)
   Future<void> durdur() async {
     final cevap = _akan;
     if (cevap == null) return;

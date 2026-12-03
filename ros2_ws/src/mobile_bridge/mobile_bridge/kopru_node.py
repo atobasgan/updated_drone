@@ -6,6 +6,7 @@ kopru_node.py: Telsiz köprüsü ROS 2 düğümü (telefon <-> deneme).
     Telefon ──ws://<PC>:8765/telsiz──> [telsiz_koprusu] ──> /voice/text   (std_msgs/String)
                                                         ──> /voice/stt    (VoiceText, kaynak=telefon)
                                                         ──> /drone/command ('dur', ACİL DUR)
+                                                        ──> /voice/iptal  (parser'da bekleyeni iptal)
                                        <── /drone/command (parser çıktısı -> 'komut' kartı)
                                        <── /drone/feedback (executor/parser/harita -> 'geri_bildirim')
 
@@ -30,7 +31,7 @@ import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from std_msgs.msg import String
+from std_msgs.msg import Empty, String
 
 from drone_interfaces.msg import CommandList, DroneCommand, Feedback, VoiceText
 
@@ -78,6 +79,7 @@ class TelsizKoprusu(Node):
         self.pub_metin = self.create_publisher(String, '/voice/text', 10)
         self.pub_ses = self.create_publisher(VoiceText, '/voice/stt', 10)
         self.pub_komut = self.create_publisher(CommandList, '/drone/command', 10)
+        self.pub_iptal = self.create_publisher(Empty, '/voice/iptal', 10)
         self.create_subscription(Feedback, '/drone/feedback', self._feedback_cb, 50)
         self.create_subscription(CommandList, '/drone/command', self._komut_cb, 10)
 
@@ -170,6 +172,9 @@ class TelsizKoprusu(Node):
         msg.metin, msg.kaynak, msg.konusma_s = metin, 'telefon', float(konusma_s)
         msg.t_konusma_bitti = msg.t_stt_bitti = simdi.to_msg()
         self.pub_ses.publish(msg)
+
+    def iptal_yayinla(self):
+        self.pub_iptal.publish(Empty())
 
     def acil_dur_yayinla(self):
         msg = CommandList()

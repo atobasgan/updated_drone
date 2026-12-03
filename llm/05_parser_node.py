@@ -25,6 +25,9 @@ boru hattından geçirerek drone_interfaces mesaj formatına çevirir ve yayınl
 Girişler:
    - /voice/text (std_msgs/String): Klavye / test girdileri.
    - /voice/stt (drone_interfaces/VoiceText): Faz 3 ses modülü (11_stt_node).
+   - /drone/command (CommandList): YALNIZCA 'dur' içeriyorsa okunur -> bekleyen işler iptal
+     (telefonun ACİL DUR'u / telsiz koptu parser'a uğramadan executor'a gider).
+   - /voice/iptal (std_msgs/Empty): telsiz köprüsü bekleyen komuttan vazgeçti -> iptal.
 Çıkışlar:
    - /drone/command (drone_interfaces/CommandList): executor_node için görev adımları
      (zaman damgaları, metin, kaynak ve ses kaynağı dahil).
@@ -43,7 +46,7 @@ from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallb
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.time import Time
-from std_msgs.msg import String
+from std_msgs.msg import Empty, String
 
 # Mesaj tipleri yoksa düğüm AÇILMAMALI (sahte dataclass yedeği kaldırıldı).
 from drone_interfaces.msg import CommandList, DroneCommand, Feedback, VoiceText
@@ -152,6 +155,13 @@ class ParserNode(Node):
             String, '/voice/text', self._metin_cb, 10, callback_group=cb_group)
         self.sub_stt = self.create_subscription(
             VoiceText, '/voice/stt', self._ses_cb, 10, callback_group=cb_group)
+        # Başka kaynaktan gelen 'dur' (telefon ACİL DUR, telsiz koptu, terminal) ve açık iptal
+        # isteği de bekleyen LLM işlerini geçersiz kılar. Yoksa drone durduktan sonra çözümü
+        # biten eski cümle yayınlanıp drone'u yeniden hareket ettirirdi.
+        self.sub_komut = self.create_subscription(
+            CommandList, '/drone/command', self._komut_cb, 10, callback_group=cb_group)
+        self.sub_iptal = self.create_subscription(
+            Empty, '/voice/iptal', self._iptal_cb, 10, callback_group=cb_group)
 
         self._calisiyor = True
         self._isci = threading.Thread(target=self._isci_dongusu, name='llm_isci', daemon=True)
@@ -215,11 +225,7 @@ class ParserNode(Node):
 
         if acil_mi(norm_metin):
             # 1) Bundan önce söylenmiş ve henüz yayınlanmamış her şeyi geçersiz kıl.
-            with self._nesil_kilit:
-                self._iptal_nesli += 1
-            atilan = self._kuyrugu_bosalt()
-            if atilan:
-                self.get_logger().warning(f"🛑 Acil komut: bekleyen {atilan} cümle iptal edildi.")
+            self._bekleyenleri_iptal_et("Acil komut")
             # 2) Kilitsiz çöz (acil yol LLM'e hiç gitmez) ve hemen yayınla.
             cozum = self.cozucu.coz(norm_metin, onceden_normalize=True)
             self._sonucu_yayinla(cozum, ham_metin, ses_msg, t_metin_geldi)
@@ -232,6 +238,23 @@ class ParserNode(Node):
         except queue.Full:
             self.get_logger().warning(f"❌ Parser meşgul, cümle atlandı: '{ham_metin}'")
             self._feedback("REDDEDILDI", f"Meşgulüm, tekrar söyleyin: '{ham_metin}'")
+
+    def _bekleyenleri_iptal_et(self, sebep: str):
+        """İptal neslini artırır ve kuyruğu boşaltır: o an LLM'de olan iş bitse bile YAYINLANMAZ."""
+        with self._nesil_kilit:
+            self._iptal_nesli += 1
+        atilan = self._kuyrugu_bosalt()
+        if atilan:
+            self.get_logger().warning(f"🛑 {sebep}: bekleyen {atilan} cümle iptal edildi.")
+
+    def _komut_cb(self, msg: CommandList):
+        """/drone/command: başka kaynaktan 'dur' geldiyse bekleyen işler geçersiz."""
+        if any(a.komut.lower().strip() == 'dur' for a in msg.adimlar):
+            self._bekleyenleri_iptal_et(f"Dışarıdan 'dur' ({msg.kaynak or '?'})")
+
+    def _iptal_cb(self, _msg: Empty):
+        """/voice/iptal: telefon/köprü bekleyen komuttan vazgeçti."""
+        self._bekleyenleri_iptal_et("İptal isteği")
 
     def _kuyrugu_bosalt(self) -> int:
         sayi = 0

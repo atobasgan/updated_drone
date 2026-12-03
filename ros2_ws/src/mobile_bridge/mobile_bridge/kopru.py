@@ -37,6 +37,7 @@ class RosArayuzu(Protocol):
     def metin_yayinla(self, metin: str) -> None: ...
     def ses_metni_yayinla(self, metin: str, konusma_s: float) -> None: ...
     def acil_dur_yayinla(self) -> None: ...
+    def iptal_yayinla(self) -> None: ...      # parser: bekleyen (LLM'deki) cümleleri yayınlama
 
 
 @dataclass
@@ -170,6 +171,7 @@ class Kopru:
             self.operator = None
             if self.baglanti_koparsa_dur and oturum.komut_verdi:
                 self.log('warn', f'operatör telsizi koptu ({sebep}): drone DURDURULUYOR')
+                self.ros.iptal_yayinla()           # parser'da bekleyen cümle sonradan yayınlanmasın
                 self.ros.acil_dur_yayinla()
                 self._herkese('geri_bildirim', durum='telsiz_koptu',
                               mesaj='Operatör telsizi koptu: drone durduruldu')
@@ -196,7 +198,7 @@ class Kopru:
             self._yolla(oturum, 'pong', t=m.get('t'))
         elif tip == 'acil_dur':
             self._acil_dur(oturum)
-        elif tip in ('metin', 'ptt_basla', 'ptt_bitti', 'ptt_iptal'):
+        elif tip in ('metin', 'ptt_basla', 'ptt_bitti', 'ptt_iptal', 'iptal'):
             kimlik = m.get('id')
             if not isinstance(kimlik, int):
                 self._yolla(oturum, 'hata', kod='protokol', mesaj=f'{tip}: id eksik')
@@ -216,6 +218,15 @@ class Kopru:
         self.log('info', f'📱 metin #{kimlik}: "{metin}"')
         self.ros.metin_yayinla(metin)
         self._tur_baslat(oturum, kimlik)
+
+    def _iptal(self, oturum: Oturum, kimlik: int, m):
+        """Telefon henüz anlaşılmamış komuttan vazgeçti (■ ya da zaman aşımı)."""
+        tur = self.aktif
+        if tur is None or tur.id != kimlik or tur.asama != 'komut':
+            return                     # zaten yürütülüyor: durdurmak ACİL DUR'un işi
+        self.log('info', f'📱 #{kimlik} iptal edildi (komut gelmeden)')
+        self._tur_kapat(tur)
+        self.ros.iptal_yayinla()
 
     def _ptt_basla(self, oturum: Oturum, kimlik: int, m):
         if self.stt is None:
@@ -281,6 +292,7 @@ class Kopru:
 
     def _acil_dur(self, oturum: Oturum):
         self.log('warn', f'🛑 ACİL DUR (#{oturum.no} {oturum.rol})')
+        self.ros.iptal_yayinla()               # parser'da çözülmekte olan cümle de çöpe
         self.ros.acil_dur_yayinla()
         zaman = asyncio.get_running_loop().call_later(self.acil_onay_s, self._acil_zaman_asimi, oturum)
         self._acil_bekleyen.append((oturum, zaman))
@@ -319,6 +331,7 @@ class Kopru:
     def _komut_zaman_asimi(self, tur: Tur):
         if self.aktif is tur and tur.asama == 'komut':
             self._tur_kapat(tur)
+            self.ros.iptal_yayinla()           # telefon vazgeçti: geç gelen cevap yürütülmesin
             self._yolla(tur.oturum, 'anlasilmadi', id=tur.id,
                         sebep='yer istasyonu cevap vermedi (parser çalışıyor mu?)')
 
