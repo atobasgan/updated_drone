@@ -1,43 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-ADIM 5: ROS 2 KOMUT AYRIŞTIRICI DÜĞÜMÜ (command_parser)
-======================================================
-Bu düğüm, sesli veya yazılı Türkçe metinleri dinler, '04_komut_cozucu'
-boru hattından geçirerek drone_interfaces mesaj formatına çevirir ve yayınlar.
-
-İŞ PARÇACIĞI MİMARİSİ (acil komut hiçbir zaman beklemez):
-
-  /voice/text ─┐                          ┌─ acil kelime? ── EVET ─> hemen 'dur' yayınla
-  /voice/stt  ─┴─> callback (hiç bloklanmaz) ┤                        + bekleyen işleri iptal et
-                                          └─ HAYIR ─> _is_kuyrugu ─> [LLM işçi thread'i]
-
-  Eskiden callback'ler LLM kilidini bekliyordu: 3 normal cümle art arda gelirse
-  executor'ın 3 thread'i de kilitte/LLM'de takılı kalıyor, arkadan gelen "dur" için
-  boş thread kalmıyordu (LLM zaman aşımı 15 sn -> "dur" saniyelerce gecikebilirdi).
-  Artık callback'ler yalnızca normalize + acil kontrolü yapıp HEMEN döner; LLM işi
-  tek bir işçi thread'inde sırayla yapılır.
-
-  İptal nesli (_iptal_nesli): "dur" geldiğinde sayaç artar. LLM o sırada daha önceki
-  bir cümleyi çözüyorsa, sonucu geldiğinde nesil değişmiş olur ve komut YAYINLANMAZ.
-  Aksi halde "dur"dan sonra eski bir "kuzeye 50 m git" drone'u yeniden hareket ettirirdi.
-
-Girişler:
-   - /voice/text (std_msgs/String): Klavye / test girdileri.
-   - /voice/stt (drone_interfaces/VoiceText): Faz 3 ses modülü (11_stt_node).
-   - /drone/command (CommandList): YALNIZCA 'dur' içeriyorsa okunur -> bekleyen işler iptal
-     (telefonun ACİL DUR'u / telsiz koptu parser'a uğramadan executor'a gider).
-   - /voice/iptal (std_msgs/Empty): telsiz köprüsü bekleyen komuttan vazgeçti -> iptal.
-Çıkışlar:
-   - /drone/command (drone_interfaces/CommandList): executor_node için görev adımları
-     (zaman damgaları, metin, kaynak ve ses kaynağı dahil).
-   - /drone/feedback (drone_interfaces/Feedback): Durum ve kullanıcı bilgilendirme metinleri.
-"""
+"""adım 5: ros 2 komut ayrıştırıcı düğümü (command_parser)"""
 
 import importlib.util
 import os
 import queue
 import threading
+from collections import OrderedDict, deque
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
@@ -46,16 +15,12 @@ from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallb
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.time import Time
-from std_msgs.msg import Empty, String
+from std_msgs.msg import String
 
-# Mesaj tipleri yoksa düğüm AÇILMAMALI (sahte dataclass yedeği kaldırıldı).
-from drone_interfaces.msg import CommandList, DroneCommand, Feedback, VoiceText
+# mesaj tipleri yoksa düğüm açılmamalı (sahte dataclass yedeği kaldırıldı)
+from drone_interfaces.msg import CommandList, DroneCommand, Feedback, MetinIstegi, VoiceText
 
-# ==============================================================================
-# ÖNCEKİ ADIMLARIN MODÜLLERİNİ YÜKLEME
-# Sessiz yedek YOK: modül yüklenemezse import hatası fırlar ve düğüm açılmaz.
-# (Eskiden 03 yüklenemezse acil_mi kaba bir lambda'ya düşüyordu; hata görünmüyordu.)
-# ==============================================================================
+# önceki adımların modüllerini yükleme
 modul_dizini = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -77,19 +42,14 @@ Cozum = _mod_cozucu.Cozum
 msg_alanlarina = _modul_yukle("llm_mod", "01_llm_prompt_ve_parametreler.py").msg_alanlarina
 
 
-# ==============================================================================
-# YARDIMCI DÖNÜŞTÜRÜCÜ: JSON Adımından ROS 2 DroneCommand Mesajına
-# ==============================================================================
+# yardımcı dönüştürücü: json adımından ros 2 DroneCommand mesajına
 def adim_to_msg(adim: Dict[str, Any]) -> DroneCommand:
-    """
-    Sözlük formatındaki ayrıştırılmış adımı DroneCommand mesaj nesnesine dönüştürür.
-    Örnek: {'komut': 'yuksel', 'metre': 20.0} -> DroneCommand(komut='yuksel', metre=20.0, ...)
-    """
+    """sözlük formatındaki ayrıştırılmış adımı DroneCommand mesaj nesnesine dönüştürür"""
     msg = DroneCommand()
     temiz_alanlar = msg_alanlarina(adim)
     for alan, deger in temiz_alanlar.items():
         if hasattr(msg, alan):
-            # Sayısal alanları float/int tipine güvenle dök
+            # sayısal alanları float/int tipine güvenle dök
             if isinstance(deger, (int, float)):
                 setattr(msg, alan, float(deger))
             else:
@@ -99,37 +59,53 @@ def adim_to_msg(adim: Dict[str, Any]) -> DroneCommand:
 
 @dataclass
 class _Is:
-    """LLM işçi thread'ine giden iş."""
+    """llm işçi thread'ine giden iş"""
     ham: str
     norm: str
-    ses: Optional[Any]          # VoiceText ya da None (yazılı metin)
+    ses: Optional[Any]  # VoiceText ya da None (yazılı metin)
     t_metin_geldi: Time
-    nesil: int                  # kuyruğa girdiği andaki iptal nesli
+    nesil: int  # kuyruğa girdiği andaki iptal nesli
+    istek_id: str = ''  # telsiz köprüsünün istek kimliği ('' = kimliksiz kaynak)
 
 
-# ==============================================================================
-# ROS 2 PARSER DÜĞÜMÜ
-# ==============================================================================
+class IptalDefteri:
+    """iptal edilen istek kimlikleri (sınırlı, en eskisi düşer). İptal, isteğin kendisinden ÖNCE de
+    gelebilir (ayrı topic'ler: sıra garanti değil); kimlik hatırlandığı için istek sonradan gelse de atılır."""
+
+    def __init__(self, boyut: int = 512):
+        self._k: "OrderedDict[str, None]" = OrderedDict()
+        self.boyut = boyut
+
+    def ekle(self, istek_id: str):
+        if not istek_id:
+            return
+        self._k[istek_id] = None
+        self._k.move_to_end(istek_id)
+        while len(self._k) > self.boyut:
+            self._k.popitem(last=False)
+
+    def __contains__(self, istek_id) -> bool:
+        return bool(istek_id) and istek_id in self._k
+
+
+# ros 2 parser düğümü
 class ParserNode(Node):
-    """
-    Türkçe konuşma/metin girdilerini ayrıştırıp /drone/command üzerinden
-    yürütücü düğüme (executor_node) aktaran ROS 2 düğümü.
-    """
+    """türkçe konuşma/metin girdilerini ayrıştırıp /drone/command üzerinden yürütücü düğüme"""
 
     def __init__(self):
         super().__init__('command_parser')
 
-        # 1. Parametre Tanımlamaları
+        # 1. parametre tanımlamaları
         p = self.declare_parameter
         self.llm_aktif = p('llm_acik', True).value
         self.hizli_yol_aktif = p('hizli_yol_acik', True).value
         self.onbellek_boyutu = int(p('onbellek_boyutu', 256).value)
         self.llm_url = p('llm_url', 'http://127.0.0.1:8080').value
         is_kuyrugu_boyutu = int(p('is_kuyrugu_boyutu', 4).value)
-        # Boş -> ros2_ws/src/mission_executor/config/yerler.json (executor ile aynı dosya olmalı)
+        # boş -> ros2_ws/src/mission_executor/config/yerler.json (executor ile aynı dosya olmalı)
         yer_dosyasi = str(p('yer_dosyasi', '').value) or None
 
-        # 2. Komut Çözücü Motorunu Başlat
+        # 2. komut çözücü motorunu başlat
         self.cozucu = KomutCozucu(
             llm_aktif=self.llm_aktif,
             hizli_yol_aktif=self.hizli_yol_aktif,
@@ -137,37 +113,43 @@ class ParserNode(Node):
             yer_dosyasi=yer_dosyasi
         )
 
-        # 3. Yayıncılar (Publishers)
+        # 3. yayıncılar (publishers)
         self.komut_pub = self.create_publisher(CommandList, '/drone/command', 10)
         self.feedback_pub = self.create_publisher(Feedback, '/drone/feedback', 10)
 
-        # 4. İş Parçacığı Yönetimi
-        # LLM'e aynı anda tek istek gider (ısınma isteği ile işçi thread'i arasında kilit).
+        # 4. iş parçacığı yönetimi
         self._llm_kilit = threading.Lock()
-        # Acil olmayan cümleler bu kuyruktan TEK işçi thread'ine gider; callback beklemez.
+        # acil olmayan cümleler bu kuyruktan tek işçi thread'ine gider; callback beklemez
         self._is_kuyrugu: "queue.Queue[Optional[_Is]]" = queue.Queue(maxsize=is_kuyrugu_boyutu)
-        # "dur" her geldiğinde artar; eski nesilden kalan LLM sonuçları yayınlanmaz.
+        # "dur" her geldiğinde artar; eski nesilden kalan llm sonuçları yayınlanmaz
         self._iptal_nesli = 0
-        self._nesil_kilit = threading.Lock()
+        self._nesil_kilit = threading.Lock()  # nesil + iptal defteri + yayın (kontrol ile yayın arası yarışsız)
+        self._iptaller = IptalDefteri()
+        # kendi yayınladığımız komutların damgaları (t_komut_hazir): /drone/command'dan geri dönen
+        # kendi 'dur'umuz 'dışarıdan dur' sayılıp araya giren yeni komutu iptal etmesin
+        self._kendi_yayinlar = deque(maxlen=64)
+        self._kendi_kilit = threading.Lock()
 
         cb_group = ReentrantCallbackGroup()
         self.sub_text = self.create_subscription(
             String, '/voice/text', self._metin_cb, 10, callback_group=cb_group)
         self.sub_stt = self.create_subscription(
             VoiceText, '/voice/stt', self._ses_cb, 10, callback_group=cb_group)
-        # Başka kaynaktan gelen 'dur' (telefon ACİL DUR, telsiz koptu, terminal) ve açık iptal
-        # isteği de bekleyen LLM işlerini geçersiz kılar. Yoksa drone durduktan sonra çözümü
-        # biten eski cümle yayınlanıp drone'u yeniden hareket ettirirdi.
+        # telsiz köprüsünün kimlikli yazılı komutları
+        self.sub_istek = self.create_subscription(
+            MetinIstegi, '/voice/metin_istek', self._istek_cb, 10, callback_group=cb_group)
+        # başka kaynaktan gelen 'dur' ya da iptal de bekleyen llm işlerini geçersiz kılar
         self.sub_komut = self.create_subscription(
             CommandList, '/drone/command', self._komut_cb, 10, callback_group=cb_group)
+        # data = istek kimliği: yalnızca o istek; data = '' : bekleyen her şey
         self.sub_iptal = self.create_subscription(
-            Empty, '/voice/iptal', self._iptal_cb, 10, callback_group=cb_group)
+            String, '/voice/iptal', self._iptal_cb, 10, callback_group=cb_group)
 
         self._calisiyor = True
         self._isci = threading.Thread(target=self._isci_dongusu, name='llm_isci', daemon=True)
         self._isci.start()
 
-        # 5. Asenkron LLM Isıtma Timer'ı (Başlangıçta düğümü dondurmamak için)
+        # 5. asenkron llm ısıtma Timer'ı (başlangıçta düğümü dondurmamak için)
         if self.llm_aktif:
             self._isinma_timer = self.create_timer(
                 0.1,
@@ -180,9 +162,9 @@ class ParserNode(Node):
             f"Hızlı Yol: {'Açık' if self.hizli_yol_aktif else 'Kapalı'}"
         )
 
-    # ------------------------------------------------------------------ ısınma
+    # ısınma
     def _isit_timer_cb(self):
-        """Düğüm ayağa kalktıktan hemen sonra tek sefer çalışan ısınma fonksiyonu."""
+        """düğüm ayağa kalktıktan hemen sonra tek sefer çalışan ısınma fonksiyonu"""
         self._isinma_timer.cancel()
         self.get_logger().info("LLM ısınma (warm-up) isteği gönderiliyor...")
 
@@ -202,45 +184,54 @@ class ParserNode(Node):
                 "Düğüm çalışmaya devam ediyor; yalnızca Hızlı Yol (Fast-Path) ve Acil Durdurma devrede."
             )
 
-    # ------------------------------------------------------------------ girişler
+    # girişler
     def _metin_cb(self, msg: String):
-        """/voice/text konusundan gelen metin callback'i."""
+        """/voice/text konusundan gelen metin callback'i"""
         ham_metin = msg.data.strip()
         if ham_metin:
             self._al(ham_metin, ses_msg=None)
 
     def _ses_cb(self, msg: VoiceText):
-        """/voice/stt konusundan gelen ses metni callback'i."""
+        """/voice/stt konusundan gelen ses metni callback'i"""
         ham_metin = msg.metin.strip()
         if ham_metin:
-            self._al(ham_metin, ses_msg=msg)
+            self._al(ham_metin, ses_msg=msg, istek_id=msg.istek_id)
 
-    def _al(self, ham_metin: str, ses_msg=None):
-        """
-        Callback'ten çağrılır ve HİÇBİR ZAMAN LLM'i beklemez.
-        Acil cümle burada anında çözülür; diğerleri işçi kuyruğuna bırakılır.
-        """
+    def _istek_cb(self, msg: MetinIstegi):
+        """/voice/metin_istek: telsiz köprüsünden kimlikli yazılı komut"""
+        ham_metin = msg.metin.strip()
+        if ham_metin:
+            self._al(ham_metin, ses_msg=None, istek_id=msg.istek_id)
+
+    def _al(self, ham_metin: str, ses_msg=None, istek_id: str = ''):
+        """callback'ten çağrılır ve hiçbir zaman llm'i beklemez"""
         t_metin_geldi = self.get_clock().now()
         norm_metin = normalize_et(ham_metin)
 
-        if acil_mi(norm_metin):
-            # 1) Bundan önce söylenmiş ve henüz yayınlanmamış her şeyi geçersiz kıl.
+        # ham metne de bakılır: normalizasyon bir durdurma kelimesini başka eyleme çevirse bile
+        # (ör. eşanlamlı eşlemesi) acil yol atlanmasın
+        norm_acil = acil_mi(norm_metin)
+        if norm_acil or acil_mi(ham_metin):
+            # 1) bundan önce söylenmiş ve henüz yayınlanmamış her şeyi geçersiz kıl
             self._bekleyenleri_iptal_et("Acil komut")
-            # 2) Kilitsiz çöz (acil yol LLM'e hiç gitmez) ve hemen yayınla.
-            cozum = self.cozucu.coz(norm_metin, onceden_normalize=True)
-            self._sonucu_yayinla(cozum, ham_metin, ses_msg, t_metin_geldi)
+            # 2) kilitsiz çöz (acil yol llm'e hiç gitmez) ve hemen yayınla
+            cozum = self.cozucu.coz(norm_metin if norm_acil else 'dur', onceden_normalize=True)
+            self._sonucu_yayinla(cozum, ham_metin, ses_msg, t_metin_geldi, istek_id)
             return
 
         with self._nesil_kilit:
+            if istek_id in self._iptaller:  # iptali isteğin kendisinden önce gelmiş
+                self.get_logger().warning(f"⏭️ '{ham_metin}' [{istek_id}] zaten iptal edilmişti; atlandı.")
+                return
             nesil = self._iptal_nesli
         try:
-            self._is_kuyrugu.put_nowait(_Is(ham_metin, norm_metin, ses_msg, t_metin_geldi, nesil))
+            self._is_kuyrugu.put_nowait(_Is(ham_metin, norm_metin, ses_msg, t_metin_geldi, nesil, istek_id))
         except queue.Full:
             self.get_logger().warning(f"❌ Parser meşgul, cümle atlandı: '{ham_metin}'")
-            self._feedback("REDDEDILDI", f"Meşgulüm, tekrar söyleyin: '{ham_metin}'")
+            self._feedback("REDDEDILDI", f"Meşgulüm, tekrar söyleyin: '{ham_metin}'", istek_id)
 
     def _bekleyenleri_iptal_et(self, sebep: str):
-        """İptal neslini artırır ve kuyruğu boşaltır: o an LLM'de olan iş bitse bile YAYINLANMAZ."""
+        """iptal neslini artırır ve kuyruğu boşaltır: o an llm'de olan iş bitse bile yayınlanmaz"""
         with self._nesil_kilit:
             self._iptal_nesli += 1
         atilan = self._kuyrugu_bosalt()
@@ -248,70 +239,103 @@ class ParserNode(Node):
             self.get_logger().warning(f"🛑 {sebep}: bekleyen {atilan} cümle iptal edildi.")
 
     def _komut_cb(self, msg: CommandList):
-        """/drone/command: başka kaynaktan 'dur' geldiyse bekleyen işler geçersiz."""
+        """/drone/command: başka kaynaktan 'dur' geldiyse bekleyen işler geçersiz"""
+        damga = (msg.t_komut_hazir.sec, msg.t_komut_hazir.nanosec)
+        with self._kendi_kilit:
+            if damga in self._kendi_yayinlar:
+                # kendi yayınımızın yankısı: acil yolda zaten iptal edildi; ikinci kez iptal edersek
+                # bu arada sıraya girmiş yeni komut sessizce atılır
+                self._kendi_yayinlar.remove(damga)
+                return
         if any(a.komut.lower().strip() == 'dur' for a in msg.adimlar):
             self._bekleyenleri_iptal_et(f"Dışarıdan 'dur' ({msg.kaynak or '?'})")
 
-    def _iptal_cb(self, _msg: Empty):
-        """/voice/iptal: telefon/köprü bekleyen komuttan vazgeçti."""
-        self._bekleyenleri_iptal_et("İptal isteği")
+    def _iptal_cb(self, msg: String):
+        """/voice/iptal: telefon/köprü bekleyen komuttan vazgeçti (kimlikli: yalnızca o istek)"""
+        istek_id = msg.data.strip()
+        if not istek_id:
+            self._bekleyenleri_iptal_et("İptal isteği")
+            return
+        with self._nesil_kilit:
+            self._iptaller.ekle(istek_id)
+        atilan = self._kuyrugu_bosalt(lambda is_: is_.istek_id == istek_id)
+        self.get_logger().warning(
+            f"🛑 İstek [{istek_id}] iptal edildi" + (f"; kuyruktan {atilan} cümle atıldı." if atilan else "."))
 
-    def _kuyrugu_bosalt(self) -> int:
-        sayi = 0
+    def _kuyrugu_bosalt(self, secici=None) -> int:
+        """kuyruktaki işleri atar (secici verilirse yalnızca onun seçtiklerini; diğerleri sırayla kalır)"""
+        sayi, kalanlar = 0, []
         while True:
             try:
                 is_ = self._is_kuyrugu.get_nowait()
             except queue.Empty:
-                return sayi
-            if is_ is not None:
+                break
+            if is_ is None:
+                kalanlar.append(is_)
+            elif secici is None or secici(is_):
                 sayi += 1
+            else:
+                kalanlar.append(is_)
+        for is_ in kalanlar:
+            try:
+                self._is_kuyrugu.put_nowait(is_)
+            except queue.Full:  # bu arada yeni iş girdiyse (sınır aşılırsa) kalan atılır
+                break
+        return sayi
 
-    # ------------------------------------------------------------------ LLM işçisi
+    # llm işçisi
     def _isci_dongusu(self):
         while self._calisiyor:
             is_ = self._is_kuyrugu.get()
-            if is_ is None:          # kapanış işareti
+            if is_ is None:  # kapanış işareti
                 return
             try:
                 with self._llm_kilit:
-                    cozum = self.cozucu.coz(is_.norm, onceden_normalize=True)
+                    # ham metin: çözücü hızlı yol ve LLM için ayrı normalizasyon uygular
+                    cozum = self.cozucu.coz(is_.ham)
             except Exception as e:  # işçi thread'i asla ölmemeli
                 self.get_logger().error(f"Çözücü hatası '{is_.ham}': {e}")
-                self._feedback("REDDEDILDI", f"İç hata: '{is_.ham}'")
+                self._feedback("REDDEDILDI", f"İç hata: '{is_.ham}'", is_.istek_id)
                 continue
 
+            # kontrol ve yayın AYNI kilit altında: kontrolden sonra gelen iptal yayını kaçıramaz
             with self._nesil_kilit:
-                gecersiz = is_.nesil != self._iptal_nesli
-            if gecersiz:
-                self.get_logger().warning(
-                    f"⏭️ '{is_.ham}' çözüldü ama arada acil durdurma geldi; YAYINLANMADI.")
-                continue
-            self._sonucu_yayinla(cozum, is_.ham, is_.ses, is_.t_metin_geldi)
+                if is_.nesil != self._iptal_nesli:
+                    self.get_logger().warning(
+                        f"⏭️ '{is_.ham}' çözüldü ama arada acil durdurma geldi; YAYINLANMADI.")
+                    continue
+                if is_.istek_id in self._iptaller:
+                    self.get_logger().warning(
+                        f"⏭️ '{is_.ham}' [{is_.istek_id}] çözüldü ama istek iptal edilmişti; YAYINLANMADI.")
+                    continue
+                self._sonucu_yayinla(cozum, is_.ham, is_.ses, is_.t_metin_geldi, is_.istek_id)
 
-    # ------------------------------------------------------------------ çıktı
-    def _feedback(self, durum: str, mesaj: str):
+    # çıktı
+    def _feedback(self, durum: str, mesaj: str, istek_id: str = ''):
         fb = Feedback()
         fb.durum = durum
         fb.mesaj = mesaj
+        fb.istek_id = istek_id
         self.feedback_pub.publish(fb)
 
-    def _sonucu_yayinla(self, cozum, ham_metin: str, ses_msg, t_metin_geldi: Time):
+    def _sonucu_yayinla(self, cozum, ham_metin: str, ses_msg, t_metin_geldi: Time, istek_id: str = ''):
         t_komut_hazir = self.get_clock().now()
 
-        # 1. Komut Anlaşılamadıysa veya Boşsa:
+        # 1. komut anlaşılamadıysa veya boşsa
         if not cozum.komut_var:
             self.get_logger().warning(
                 f"❌ Reddedildi: '{ham_metin}' -> [{cozum.kaynak}] {cozum.hata} ({cozum.sure_ms:.1f} ms)"
             )
-            self._feedback("REDDEDILDI", f"Anlaşılamadı: '{cozum.metin}' ({cozum.hata})")
+            self._feedback("REDDEDILDI", f"Anlaşılamadı: '{cozum.metin}' ({cozum.hata})", istek_id)
             return
 
-        # 2. Başarılı Komut Listesini Oluştur
+        # 2. başarılı komut listesini oluştur
         cikti = CommandList()
         cikti.adimlar = [adim_to_msg(adim) for adim in cozum.adimlar]
         cikti.kuyruga_ekle = cozum.kuyruga_ekle
         cikti.metin = cozum.metin
         cikti.kaynak = cozum.kaynak
+        cikti.istek_id = istek_id
         cikti.t_metin_geldi = t_metin_geldi.to_msg()
         cikti.t_komut_hazir = t_komut_hazir.to_msg()
 
@@ -325,20 +349,23 @@ class ParserNode(Node):
                 f"🎤 Ses [{ses_msg.kaynak}]: {ses_msg.konusma_s:.1f} sn konuşma, STT {(t1 - t0) * 1000:.0f} ms"
             )
         else:
-            # Yazılı metinde konuşma yok; başlangıç = metnin geldiği an
+            # yazılı metinde konuşma yok; başlangıç = metnin geldiği an
             cikti.t_konusma_bitti = t_metin_geldi.to_msg()
             cikti.ses_kaynagi = ""
 
-        # 3. /drone/command Konusuna Yayınla
+        # 3. /drone/command konusuna yayınla
+        with self._kendi_kilit:
+            self._kendi_yayinlar.append((cikti.t_komut_hazir.sec, cikti.t_komut_hazir.nanosec))
         self.komut_pub.publish(cikti)
 
-        # 4. Geri Bildirim Yayınla
+        # 4. geri bildirim yayınla
         self._feedback(
             "ACIL_DURDURULDU" if cozum.kaynak == "acil" else "YURUTULUYOR",
             f"Komut işlendi ({cozum.kaynak}): {len(cozum.adimlar)} adım.",
+            istek_id,
         )
 
-        # 5. Terminale Anlaşılır Bilgi Bas
+        # 5. terminale anlaşılır bilgi bas
         llm_bilgi = f", LLM süresi: {cozum.llm_ms:.1f} ms" if cozum.kaynak == "llm" else ""
         kuyruk_bilgi = " [Kuyruğa Eklenecek]" if cozum.kuyruga_ekle else " [Mevcut Görevi İptal Et]"
         bekleme_ms = (t_komut_hazir - t_metin_geldi).nanoseconds / 1e6
@@ -356,15 +383,12 @@ class ParserNode(Node):
             pass
 
 
-# ==============================================================================
-# MAIN FONKSİYONU
-# ==============================================================================
+# main fonksiyonu
 def main(args=None):
     rclpy.init(args=args)
     node = ParserNode()
 
-    # Callback'ler artık bloklanmadığı için 2 thread yeter: biri abonelikler,
-    # biri ısınma timer'ı (ısınma LLM kilidini tutarken abonelikler çalışmaya devam eder).
+    # callback'ler artık bloklanmadığı için 2 thread yeter: biri abonelikler, biri ısınma timer'ı
     executor = MultiThreadedExecutor(num_threads=2)
     executor.add_node(node)
 

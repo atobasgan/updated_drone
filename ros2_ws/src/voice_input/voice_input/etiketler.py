@@ -1,10 +1,4 @@
-"""recordings/etiketler.csv ve sonuc karsilastirma (Gorev 3.1 - 3.4).
-
-etiketler.csv sutunlari: dosya, konusmaci, metin, beklenen
-  dosya    : CSV'nin bulundugu klasore gore WAV adi (atakan_007.wav)
-  metin    : okunan cumle
-  beklenen : beklenen komut JSON'u ({"adimlar": [...]}, command_parser/schema.py)
-"""
+"""recordings/etiketler.csv ve sonuc karsilastirma (gorev 3.1 - 3.4)"""
 import csv
 import json
 import os
@@ -19,7 +13,7 @@ def varsayilan_klasor():
 
 
 def etiketleri_oku(csv_yolu):
-    """Her satir: dosya, konusmaci, metin, beklenen (adim listesi), yol (mutlak WAV yolu)."""
+    """her satir: dosya, konusmaci, metin, beklenen (adim listesi), yol (mutlak wav yolu)"""
     klasor = os.path.dirname(os.path.abspath(csv_yolu))
     with open(csv_yolu, encoding='utf-8', newline='') as f:
         satirlar = list(csv.DictReader(f))
@@ -40,7 +34,7 @@ def etiket_ekle(csv_yolu, dosya, konusmaci, metin, beklenen):
 
 
 def cumleleri_oku(yol):
-    """cumleler.jsonl: {"metin": ..., "beklenen": {"adimlar": [...]}}; # ile baslayan satir yorum."""
+    """cumleler.jsonl: {"metin": ..., "beklenen": {"adimlar": [...]}}; # ile baslayan satir yorum"""
     with open(yol, encoding='utf-8') as f:
         return [json.loads(s) for s in f if s.strip() and not s.startswith('#')]
 
@@ -56,7 +50,7 @@ def yuzdelik(degerler, p):
 
 
 def karsilastir(uretilen, beklenen):
-    """(tam_dogru, komut_dogru, negatif_mi). Bos uretilen = komut yok."""
+    """(tam_dogru, komut_dogru, negatif_mi)"""
     if bilinmiyor_mu(beklenen):
         return not uretilen, not uretilen, True
     tam = kanonik(uretilen) == kanonik(beklenen)

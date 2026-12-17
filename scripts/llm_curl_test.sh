@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Gorev 2.3 kontrolu: /v1/chat/completions'a basit bir istek.
-# Cevaptaki "timings" alaninda token/saniye (predicted_per_second) gorunur; not et.
+# gorev 2.3 kontrolu: /v1/chat/completions'a basit bir istek
 set -euo pipefail
 URL="${URL:-http://127.0.0.1:8080}"
 METIN="${1:-500 m yüksel}"

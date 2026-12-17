@@ -1,22 +1,5 @@
 #!/usr/bin/env python3
-"""
-Faz 3 — Adım 3.2 (Modül 1/2): STT Drone Sözlüğü ve Halüsinasyon / Kopya Filtreleri.
-(atobasgan/drone reposundaki voice_input/stt_sozlugu.py ve stt.py ile birebir uyumlu)
-
-Whisper bir LLM değildir; "dikkatli çevir" gibi talimatları anlamaz. `initial_prompt`,
-çözücüye (decoder) "bu kaydın ÖNCESİNDE söylenmiş metin" olarak verilir; model hem
-kelimelerine hem de ÜSLUBUNA (emir kipi, rakamla sayı, noktalama) yatkınlaşır.
-
-Üç Kural (Ölçümlerden):
-  1. Emir kipi, kısa, noktayla biten cümleler: Whisper Türkçede emirleri anlatıya
-     çevirir ("yüksel" -> "yükseldi", "git" -> "gittik"); örnek emirler bunu düzeltir.
-  2. Sayılar rakamla, ekler kesme işaretsiz ("50 metreye"); "metre" bol geçer
-     (yoksa "meter" yazar).
-  3. 223 token sınırına sığmalı: faster-whisper fazlasının BAŞINI sessizce keser;
-     Türkçede 1 token ~2.4 karakter (ı, ş, ğ, ç pahalı), yani sınır ~540-570 karakterdir
-     (850 değil!). En etkili kısım sondadır (çözülen metne en yakın), zor kelimeler
-     ve güvenlik komutları sona konur.
-"""
+"""faz 3 - adım 3.2 (modül 1/2): stt drone sözlüğü ve halüsinasyon / kopya filtreleri"""
 
 from __future__ import annotations
 
@@ -24,33 +7,28 @@ import difflib
 import re
 import warnings
 
-# ---------------------------------------------------------------------------
-# 1. DRONE SÖZLÜĞÜ VE TOKEN SINIRI (stt_sozlugu.py)
-# ---------------------------------------------------------------------------
-# faster-whisper: previous_tokens[-(max_length // 2 - 1):] -> 448 // 2 - 1 = 223
+# 1. drone sözlüğü ve token sınırı (stt_sozlugu.py)
 PROMPT_SINIRI: int = 223
 
-# Sıralama bilerek böyle: en ETKİLİ ve uydurmada en çok kopyalanan kısım SON kısımdır.
-# Sona güvenlik komutları kondu: ses yokken Whisper sözlüğün sonunu "duyarsa" drone kalkmaz,
-# durur (ölçümde sonu "Kalk." olan sürüm gürültüden 11/12 kez "Kalk." uydurdu).
+# sıralama bilerek böyle: en etkili ve uydurmada en çok kopyalanan kısım son kısımdır
 DRONE_SOZLUGU: str = (
-    # 1. Kalkış / irtifa / iniş. Tek heceli "Kalk." ve "İn." ayrı cümle: yoksa "Kal.", "Kon.", "Bin."
+    # 1. kalkış / irtifa / iniş
     "Kalkış yap. Kalk. Havalan. Yüksel. Tırman. Yukarı çık. İrtifa al. 50 metreye çık. "
     "Alçal. Aşağı in. İrtifa kaybet. İniş yap. Yere in. İn. "
-    # 2. Yönlü uçuş (yönelme eki: "sağa", "kuzeye"; Whisper "sağ", "kuzey" yazmasın)
+    # 2. yönlü uçuş (yönelme eki: "sağa", "kuzeye"; whisper "sağ", "kuzey" yazmasın)
     "İleri git. Geri git. Sağa git. Sola git. Kuzeye git. Güneye git. Doğuya git. Batıya git. "
-    # 3. Dönüş, hız, bekleme
+    # 3. dönüş, hız, bekleme
     "Sağa dön. Sola dön. Saat yönünde 90 derece dön. "
     "Hızı 5 metre bölü saniye yap. 10 saniye bekle. Havada kal. "
-    # 4. Çok adımlı: önce / sonra / ve / ardından (kuyruk bağlaçları kaybolmasın)
+    # 4. çok adımlı: önce / sonra / ve / ardından (kuyruk bağlaçları kaybolmasın)
     "Önce 20 metre yüksel, sonra kuzeye 50 metre git. "
     "Sağa dön ve 100 metre ileri git. 30 metre alçal, ardından in. "
     "200 metre ilerle. 150 metre sonra ikinci sola gir. "
-    # 5. Güvenlik (sonda: en güçlü etki + güvenli uydurma)
+    # 5. güvenlik (sonda: en güçlü etki + güvenli uydurma)
     "Fren yap. Motorları durdur. İptal. Vazgeç. Üsse dön. Eve dön. Acil dur. Dur."
 )
 
-# İlk sürüm (ölçümlerde karşılaştırma için)
+# ilk sürüm (ölçümlerde karşılaştırma için)
 ESKI_SOZLUK: str = (
     "Drone komutları: kalk, kalkış yap, in, iniş yap, yüksel, alçal, metre, "
     "metreye çık, irtifa, ileri, geri, sağa, sola, kuzeye, güneye, doğuya, batıya, "
@@ -62,7 +40,7 @@ SOZLUKLER: dict[str, str] = {"yeni": DRONE_SOZLUGU, "eski": ESKI_SOZLUK, "yok": 
 
 
 def sozluk_sec(ad_ya_da_dosya: str) -> str:
-    """'yeni' | 'eski' | 'yok' ya da bir .txt dosyası (içindeki metin, satırlar birleştirilir)."""
+    """'yeni' | 'eski' | 'yok' ya da bir .txt dosyası (içindeki metin, satırlar birleştirilir)"""
     if ad_ya_da_dosya in SOZLUKLER:
         return SOZLUKLER[ad_ya_da_dosya]
     with open(ad_ya_da_dosya, encoding="utf-8") as f:
@@ -70,12 +48,12 @@ def sozluk_sec(ad_ya_da_dosya: str) -> str:
 
 
 def token_sayisi(hf_tokenizer, metin: str) -> int:
-    """faster-whisper'ın initial_prompt'u kodladığı gibi: ' ' + metin, özel token yok."""
+    """faster-whisper'ın initial_prompt'u kodladığı gibi: ' ' + metin, özel token yok"""
     return len(hf_tokenizer.encode(" " + metin.strip(), add_special_tokens=False).ids)
 
 
 def siniri_kontrol_et(hf_tokenizer, metin: str) -> int:
-    """Sınır aşılırsa uyar: Whisper metnin BAŞINI sessizce atar. Token sayısını döndürür."""
+    """sınır aşılırsa uyar: whisper metnin başını sessizce atar"""
     n = token_sayisi(hf_tokenizer, metin) if metin else 0
     if n > PROMPT_SINIRI:
         warnings.warn(
@@ -86,10 +64,7 @@ def siniri_kontrol_et(hf_tokenizer, metin: str) -> int:
     return n
 
 
-# ---------------------------------------------------------------------------
-# 2. HALÜSİNASYON, TEKRAR DÖNGÜSÜ VE SÖZLÜKTEN KOPYA FİLTRELERİ (stt.py)
-# ---------------------------------------------------------------------------
-# Whisper sessizlikte / gürültüde bunları uydurur (Türkçe altyazı verisinden).
+# 2. halüsinasyon, tekrar döngüsü ve sözlükten kopya filtreleri (stt.py)
 HALUSINASYONLAR: tuple[str, ...] = (
     "altyazı",
     "alt yazı",
@@ -104,17 +79,13 @@ HALUSINASYONLAR: tuple[str, ...] = (
     "devam edecek",
 )
 
-# Whisper'ın kendi eşiği: metin zlib ile bu orandan fazla sıkışıyorsa tekrar döngüsüdür
-# ("in, in, in, in..." veya "5 metre, 5 metre...").
+# whisper'ın kendi eşiği: metin zlib ile bu orandan fazla sıkışıyorsa tekrar döngüsüdür
 TEKRAR_ORANI: float = 2.4
 
-# Sözlükten kopya için no_speech_prob eşiği. Gürültüden sözlükten kopyalanan cümlelerde
-# no_speech_prob 0.58-0.88 arasındadır; bu filtre VAD'dan sonra ikinci savunma hattıdır.
+# sözlükten kopya için no_speech_prob eşiği
 KOPYA_SESSIZLIK_ESIGI: float = 0.5
 
-# Durdurma içeren metin hiçbir filtreyle atılmaz: yanlışlıkla durmak her zaman güvenlidir.
-# Liste parser ile ORTAKTIR (acil_kelimeler.py): STT'nin koruduğu her kelime parser'da
-# da acil yoldan 'dur' olur.
+# durdurma içeren metin hiçbir filtreyle atılmaz: yanlışlıkla durmak her zaman güvenlidir
 import os as _os
 import sys as _sys
 
@@ -127,26 +98,24 @@ DURDURMA: frozenset[str] = ACIL_KELIMELER
 
 
 def _sade(metin: str) -> str:
-    """Türkçe küçük harf ('İ'.lower() hatasını önler) ve noktalama temizliği."""
+    """türkçe küçük harf ('İ'.lower() hatasını önler) ve noktalama temizliği"""
     metin = metin.replace("İ", "i").replace("I", "ı").lower()
     return " ".join(re.sub(r"[^\w\s]", " ", metin).split())
 
 
 def durdurma_mi(metin: str) -> bool:
-    """Metinde acil/durdurma kelimesi geçiyor mu? (parser'daki acil_mi ile aynı)"""
+    """metinde acil/durdurma kelimesi geçiyor mu?"""
     return acil_mi(metin)
 
 
 def sozlukten_kopya_mi(metin: str, sozluk: str | None) -> bool:
-    """Ses yokken Whisper initial_prompt'tan kelime kopyalar ("Yüksel, irtifa kaybet.").
-    Sıra karışık olabilir; cümledeki BÜTÜN kelimeler sözlükte geçiyorsa kopya sayılır.
-    """
+    """ses yokken whisper initial_prompt'tan kelime kopyalar ("Yüksel, irtifa kaybet.")"""
     kelimeler = set(_sade(metin).split())
     return bool(kelimeler and sozluk) and kelimeler <= set(_sade(sozluk).split())
 
 
 def halusinasyon_mu(metin: str) -> tuple[bool, str]:
-    """Çıkan metnin bilinen bir YouTube altyazı halüsinasyonu olup olmadığını kontrol eder."""
+    """çıkan metnin bilinen bir YouTube altyazı halüsinasyonu olup olmadığını kontrol eder"""
     temiz = metin.replace("İ", "i").replace("I", "ı").strip().lower()
     if not temiz:
         return False, ""
@@ -156,22 +125,21 @@ def halusinasyon_mu(metin: str) -> tuple[bool, str]:
     return False, ""
 
 
+def durdurma_parcasi(metin: str) -> str:
+    """tekrarlı metinden durdurma içeren İLK cümleyi döner ("Yüksel. Acil dur. Acil dur." -> "Acil dur.");
+    ilk cümleyi körü körüne almak durdurmayı harekete çevirirdi"""
+    for parca in re.split(r"(?<=[.!?,])\s", metin):
+        if durdurma_mi(parca):
+            return parca
+    return "Dur."
+
+
 def segmentleri_suz(
     segmentler,
     sozluk: str | None = DRONE_SOZLUGU,
     sessizlik_esigi: float = 0.6,
 ) -> tuple[str, list[str]]:
-    """Whisper segmentlerini 4 aşamalı güvenlik süzgecinden geçirir -> (temiz_metin, atilanlar).
-
-    Filtreler:
-      1. Tekrar döngüsü (s.compression_ratio > 2.4): "in, in, in..." kekelemelerini atar.
-         Ancak içinde durdurma varsa ("Dur. Dur. Dur...") ilk cümleyi korur!
-      2. Düşük güven + sessizlik (s.no_speech_prob > 0.6 ve s.avg_logprob < -1.0): Gürültüyü atar.
-      3. Sözlükten kopya (s.no_speech_prob > 0.5 ve tüm kelimeler sözlükten):
-         Ses yokken sözlükten kopyalanan cümle modele "kolay" gelir (logprob yüksek çıkar),
-         onu yalnızca no_speech_prob + sozlukten_kopya_mi yakalar! (Durdurma hariç).
-      4. YouTube altyazı halüsinasyonu ('altyazı', 'abone ol' vb.).
-    """
+    """whisper segmentlerini 4 aşamalı güvenlik süzgecinden geçirir -> (temiz_metin, atilanlar)"""
     metinler: list[str] = []
     atilan: list[str] = []
 
@@ -184,15 +152,16 @@ def segmentleri_suz(
         s_no_speech = getattr(s, "no_speech_prob", 0.0)
         s_logprob = getattr(s, "avg_logprob", 0.0)
 
-        # Kural 1: Tekrar döngüsü ("in, in, in, in...")
+        # kural 1: tekrar döngüsü ("in, in, in, in...")
         if s_compression > TEKRAR_ORANI:
             atilan.append(f"tekrar ({s_compression:.1f}): {metin[:40]}...")
             if durdurma_mi(metin):  # "Dur. Dur. Dur..." -> bir kez "Dur." koru
-                metinler.append(re.split(r"(?<=[.!?,])\s", metin)[0])
-        # Kural 2: Yüksek sessizlik olasılığı + düşük kelime güveni
-        elif s_no_speech > sessizlik_esigi and s_logprob < -1.0:
+                metinler.append(durdurma_parcasi(metin))
+        # kural 2: yüksek sessizlik olasılığı + düşük kelime güveni (durdurma asla atılmaz:
+        # rüzgârlı ortamda bağırılan "Dur!" düşük güvenle gelebilir)
+        elif s_no_speech > sessizlik_esigi and s_logprob < -1.0 and not durdurma_mi(metin):
             atilan.append(f"düşük_güven (ns={s_no_speech:.2f}, lp={s_logprob:.2f}): {metin}")
-        # Kural 3: Gürültüden sözlük kopyalama (no_speech > 0.5 ve tüm kelimeler sözlükte)
+        # kural 3: gürültüden sözlük kopyalama (no_speech > 0.5 ve tüm kelimeler sözlükte)
         elif (
             s_no_speech > KOPYA_SESSIZLIK_ESIGI
             and not durdurma_mi(metin)
@@ -204,14 +173,14 @@ def segmentleri_suz(
 
     birlesik_metin = " ".join(m for m in metinler if m).strip()
     hal_mi, kalip = halusinasyon_mu(birlesik_metin)
-    if hal_mi:
+    if hal_mi and not durdurma_mi(birlesik_metin):  # "Dur, teşekkürler." silinmez
         atilan.append(f"halüsinasyon ('{kalip}'): {birlesik_metin}")
         birlesik_metin = ""
 
     return birlesik_metin, atilan
 
 
-# Geriye dönük uyumluluk için tekil segment fonksiyonu
+# geriye dönük uyumluluk için tekil segment fonksiyonu
 def segment_gecerli_mi(
     no_speech_prob: float,
     avg_logprob: float,
@@ -223,19 +192,9 @@ def segment_gecerli_mi(
     return True, ""
 
 
-# ---------------------------------------------------------------------------
-# 3. KELİME FARKLARI (difflib.SequenceMatcher ile Hizalı Karşılaştırma)
-# ---------------------------------------------------------------------------
+# 3. kelime farkları (difflib.SequenceMatcher ile hizalı karşılaştırma)
 def kelime_farklari(beklenen: str, duyulan: str) -> list[tuple[str, str]]:
-    """Normalize iki cümle arasındaki kelime farkları: [(beklenen, duyulan), ...].
-
-    difflib.SequenceMatcher kullanır; böylece araya fazladan bir kelime girse bile
-    sonraki kelimelerin hizası kaymaz.
-    Örnek:
-      Eksik kelime : ('yüksel', '')
-      Fazla kelime : ('', 've')
-      Yanlış kelime: ('ilerle', 'idareli')
-    """
+    """normalize iki cümle arasındaki kelime farkları: [(beklenen, duyulan), ...]"""
     b = _sade(beklenen).split()
     d = _sade(duyulan).split()
     farklar: list[tuple[str, str]] = []
@@ -245,9 +204,7 @@ def kelime_farklari(beklenen: str, duyulan: str) -> list[tuple[str, str]]:
     return farklar
 
 
-# ---------------------------------------------------------------------------
-# Doğrudan Çalıştırma Birim Testi
-# ---------------------------------------------------------------------------
+# doğrudan çalıştırma birim testi
 if __name__ == "__main__":
     from dataclasses import dataclass
 

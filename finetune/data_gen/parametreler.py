@@ -1,24 +1,18 @@
-"""Rastgele komut parametreleri ve Turkce sayi yazimi.
-
-Sablonlardaki {metre}, {yon} gibi bosluklar buradaki fonksiyonlarla doldurulur.
-Her doldurma iki sey dondurur: CUMLEDE yazilacak bicim ve ETIKETE girecek deger.
-    >>> rng = random.Random(0); metre(rng)
-    ('elli', 50)            # ya da ('50', 50); sayi bazen rakamla, bazen yaziyla
-"""
+"""rastgele komut parametreleri ve turkce sayi yazimi"""
 import random
 
-# --- sayilarin yaziyla yazilmasi (STT sayilari cogu zaman yaziyla verir) ---------
+# sayilarin yaziyla yazilmasi (stt sayilari cogu zaman yaziyla verir)
 _BIRLER = ['', 'bir', 'iki', 'üç', 'dört', 'beş', 'altı', 'yedi', 'sekiz', 'dokuz']
 _ONLAR = ['', 'on', 'yirmi', 'otuz', 'kırk', 'elli', 'altmış', 'yetmiş', 'seksen', 'doksan']
 
 
 def sayi_yaziyla(sayi):
-    """1234 -> 'bin iki yüz otuz dört', 2.5 -> 'iki buçuk'. 0-9999 arasi."""
+    """1234 -> 'bin iki yüz otuz dört', 2.5 -> 'iki buçuk'"""
     if sayi != int(sayi):
         tam = int(sayi)
         if sayi - tam == 0.5:
             return f'{sayi_yaziyla(tam)} buçuk' if tam else 'yarım'
-        return str(sayi)                       # 1.25 gibi: rakamla birak
+        return str(sayi)  # 1.25 gibi: rakamla birak
     n = int(sayi)
     if n == 0:
         return 'sıfır'
@@ -38,7 +32,7 @@ def sayi_yaziyla(sayi):
 
 
 def sayi_bicimi(rng, sayi, yaziyla_orani=0.5):
-    """Cumleye yazilacak bicim: '50' ya da 'elli'. Ondalik: '2.5' / '2,5' / 'iki buçuk'."""
+    """cumleye yazilacak bicim: '50' ya da 'elli'"""
     if rng.random() < yaziyla_orani:
         return sayi_yaziyla(sayi)
     if sayi == int(sayi):
@@ -47,13 +41,13 @@ def sayi_bicimi(rng, sayi, yaziyla_orani=0.5):
 
 
 def _sec(rng, yaygin, aralik, yaygin_orani=0.7):
-    """Gercek konusmada yuvarlak sayilar cok daha sik: %70 listeden, %30 araliktan."""
+    """gercek konusmada yuvarlak sayilar cok daha sik: %70 listeden, %30 araliktan"""
     if rng.random() < yaygin_orani:
         return rng.choice(yaygin)
     return rng.randint(*aralik)
 
 
-# --- parametre ureticileri: (cumle_bicimi, etiket_degeri) ------------------------
+# parametre ureticileri: (cumle_bicimi, etiket_degeri)
 def metre(rng):
     deger = _sec(rng, [5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100, 120, 150,
                        200, 250, 300, 400, 500, 1000], (1, 600))
@@ -63,7 +57,7 @@ def metre(rng):
 
 
 def irtifa(rng):
-    """Kalkis / mutlak irtifa: drone icin makul 5-150 m."""
+    """kalkis / mutlak irtifa: drone icin makul 5-150 m"""
     deger = _sec(rng, [5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 100, 120, 150], (3, 150))
     return sayi_bicimi(rng, deger), deger
 
@@ -79,7 +73,7 @@ def saniye(rng):
 
 
 def dakika(rng):
-    """Cumlede dakika, etikette saniye (normalize "2 dakika" -> "120 saniye" yapar)."""
+    """cumlede dakika, etikette saniye (normalize "2 dakika" -> "120 saniye" yapar)"""
     deger = rng.choice([1, 2, 3, 5, 10, 1.5, 2.5, 0.5])
     return sayi_bicimi(rng, deger), deger * 60
 
@@ -90,20 +84,19 @@ def mps(rng):
 
 
 def kmsaat(rng):
-    """Cumlede km/saat, etikette m/s (normalize cevirir, 2 basamak yuvarlar)."""
+    """cumlede km/saat, etikette m/s (normalize cevirir, 2 basamak yuvarlar)"""
     deger = rng.choice([9, 18, 36, 54, 10, 20, 30, 40, 50])
     return sayi_bicimi(rng, deger, yaziyla_orani=0.4), round(deger / 3.6, 2)
 
 
 def koordinat(rng):
-    """Turkiye civari enlem/boylam; ondalik oldugu icin hep rakamla."""
+    """turkiye civari enlem/boylam; ondalik oldugu icin hep rakamla"""
     enlem = round(rng.uniform(36.0, 42.0), rng.choice([4, 5, 6]))
     boylam = round(rng.uniform(26.0, 45.0), rng.choice([4, 5, 6]))
     return (str(enlem), enlem), (str(boylam), boylam)
 
 
-# --- yonler ve yerler -------------------------------------------------------------
-# etiket -> yonelme hali ("kuzeye"), ad hali ("kuzey"), "tarafa" icin ad
+# yonler ve yerler
 YONLER = {
     'kuzey': ('kuzeye', 'kuzey'),
     'guney': ('güneye', 'güney'),
@@ -131,7 +124,7 @@ YERLER = {
 
 
 def yon(rng, kume=None):
-    """(yonelme, ad, etiket): ('kuzeye', 'kuzey', 'kuzey')."""
+    """(yonelme, ad, etiket): ('kuzeye', 'kuzey', 'kuzey')"""
     etiket = rng.choice(kume or list(YONLER))
     yonelme, ad = YONLER[etiket]
     return yonelme, ad, etiket

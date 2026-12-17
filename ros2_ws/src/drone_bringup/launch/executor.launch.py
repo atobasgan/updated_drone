@@ -1,8 +1,4 @@
-"""Faz 1: yalnizca gorev yurutucu (terminalden CommandList ile surulur).
-
-    ros2 launch drone_bringup executor.launch.py
-    ros2 launch drone_bringup executor.launch.py guvenlik:=/yol/benim.yaml
-"""
+"""faz 1: yalnizca gorev yurutucu (terminalden CommandList ile surulur)"""
 import os
 
 from ament_index_python.packages import get_package_share_directory
@@ -18,7 +14,7 @@ def generate_launch_description():
         DeclareLaunchArgument('guvenlik', default_value=os.path.join(config, 'guvenlik.yaml')),
         Node(
             package='mission_executor',
-            executable='executor_node',
+            executable='executor',  # setup.py console_scripts: executor = executor_node:main
             name='mission_executor',
             parameters=[LaunchConfiguration('guvenlik')],
             output='screen',

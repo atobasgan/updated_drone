@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""map_tools birim testleri: AĞA ÇIKMAZ (HTTP sahte, sağlayıcı sahte)."""
+"""map_tools birim testleri: ağa çıkmaz (http sahte, sağlayıcı sahte)"""
 
 import json
 import os
@@ -40,7 +40,7 @@ def yer(m=200.0):
     return Yer('Örnek', 39.914, 32.809, m, 'sahte')
 
 
-# ------------------------------------------------------------------ yer_cozucu
+# yer_cozucu
 def test_yere_git_koordinata_ve_seyir_irtifasina_cevrilir():
     c = YerCozucu(Sahte(yer()), seyir_irtifasi_m=30)
     z = c.coz([{'komut': 'yere_git', 'ad': 'armada'}], Konum(*ORIJIN, irtifa_m=10))
@@ -90,7 +90,7 @@ def test_gps_yoksa_uyari():
     assert any('GPS yok' in m for m in z.mesajlar)
 
 
-# ------------------------------------------------------------------ yerel sağlayıcı
+# yerel sağlayıcı
 def test_yerel_ad_ve_tur():
     s = YerelSaglayici(YER_DOSYASI)
     a = s.ara("Armada", *ORIJIN, 3000)
@@ -98,10 +98,10 @@ def test_yerel_ad_ve_tur():
     h = s.en_yakin('hastane', *ORIJIN, 3000)
     assert h.ad.startswith('TEST Hastanesi')
     assert s.ara('olmayan yer', *ORIJIN, 3000) is None
-    assert s.ara('anıtkabir', *ORIJIN, 1000) is None      # yarıçap dışı
+    assert s.ara('anıtkabir', *ORIJIN, 1000) is None  # yarıçap dışı
 
 
-# ------------------------------------------------------------------ OSM (sahte HTTP)
+# osm (sahte http)
 def test_overpass_sorgusu_ve_ayristirma():
     q = overpass_sorgusu(['shop=supermarket', 'shop=convenience'], 39.9, 32.8, 1500.4, 8)
     assert q == ('[out:json][timeout:8];(nwr(around:1500,39.9,32.8)["shop"="supermarket"];'
@@ -129,7 +129,7 @@ def test_osm_en_yakin_ve_ara(monkeypatch):
     s = OSMSaglayici()
     s._nominatim_sinir.bekle = lambda: None
     h = s.en_yakin('hastane', *ORIJIN, 3000)
-    assert h.ad == 'hastane' and h.kaynak == 'osm'        # adsız -> tür adı
+    assert h.ad == 'hastane' and h.kaynak == 'osm'  # adsız -> tür adı
     assert b'amenity%22%3D%22hospital' in istekler[0][1]['veri']
     a = s.ara('armada', *ORIJIN, 3000)
     assert a.ad == 'Armada'
@@ -137,7 +137,7 @@ def test_osm_en_yakin_ve_ara(monkeypatch):
     assert 'User-Agent' in istekler[1][1]['basliklar']
 
 
-# ------------------------------------------------------------------ önbellek / zincir
+# önbellek / zincir
 def test_onbellek_hata_saklamaz_none_saklar():
     ic = Sahte(None)
     o = OnbellekliSaglayici(ic, sure_s=600, saat=lambda: 0.0)

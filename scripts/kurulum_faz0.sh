@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-# FAZ 0 kurulumu (Gorev 0.2 - 0.5). Ubuntu 26.04 icin yon gosterir; bir adim
-# hata verirse resmi dokumandaki guncel komutu kullan (YOL_HARITASI.txt).
-#
-#   ./scripts/kurulum_faz0.sh            # hepsi
-#   ./scripts/kurulum_faz0.sh ros px4    # sadece secilen adimlar
-# Adimlar: ros, gazebo, px4, agent, workspace
+# faz 0 kurulumu (gorev 0.2 - 0.5)
 set -euo pipefail
 source "$(dirname "$0")/ortam.sh"
 

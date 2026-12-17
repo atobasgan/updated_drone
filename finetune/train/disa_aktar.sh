@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Birlestirilmis modeli GGUF'a cevirir ve quantize eder (Gorev 4.5 son adim, 4.6 Q4/Q8 kiyasi).
-#   finetune/train/disa_aktar.sh drone-0.6b
-# Cikti: finetune/models/<ad>/<ad>-f16.gguf, <ad>-q4_k_m.gguf, <ad>-q8_0.gguf
+# birlestirilmis modeli gguf'a cevirir ve quantize eder (gorev 4.5 son adim, 4.6 Q4/Q8 kiyasi)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source scripts/ortam.sh

@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-onbellek.py: Sağlayıcı sonuçlarını kısa süre saklar (aynı sorgu + ~50 m'lik ızgara hücresi).
-"Bulunamadı" (None) da saklanır; HATALAR saklanmaz (servis düzelince yeniden denenir).
-Önbellekten dönen yerin mesafesi o anki arama noktasına göre yeniden hesaplanır.
-"""
+"""onbellek.py: sağlayıcı sonuçlarını kısa süre saklar (aynı sorgu + ~50 m'lik ızgara hücresi)"""
 
 import math
 import time
@@ -35,7 +31,7 @@ class OnbellekliSaglayici(YerSaglayici):
                 return None
             return Yer(yer.ad, yer.enlem, yer.boylam,
                        haversine_m(enlem, boylam, yer.enlem, yer.boylam), yer.kaynak)
-        yer = hesapla()                     # hata fırlarsa saklanmaz
+        yer = hesapla()  # hata fırlarsa saklanmaz
         self._kayit[anahtar] = (simdi, yer)
         return yer
 

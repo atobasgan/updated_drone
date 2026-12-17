@@ -1,9 +1,4 @@
-"""16 kHz mono WAV okuma / yazma (standart kutuphane + numpy).
-
-Kayitlari dogrudan 16 kHz mono 16-bit al (kayit_al bunu yapar). Farkli
-ornekleme hizindaki dosyalar dogrusal enterpolasyonla cevrilir; bu kaba bir
-yontemdir, olcum setinde kullanma.
-"""
+"""16 kHz mono wav okuma / yazma (standart kutuphane + numpy)"""
 import wave
 
 import numpy as np
@@ -20,7 +15,7 @@ def yeniden_ornekle(x, kaynak_hz, hedef_hz=HZ):
 
 
 def wav_oku(yol, hedef_hz=HZ):
-    """WAV -> float32 [-1, 1], mono, hedef_hz."""
+    """wav -> float32 [-1, 1], mono, hedef_hz"""
     with wave.open(str(yol), 'rb') as w:
         kanal, genislik, hz = w.getnchannels(), w.getsampwidth(), w.getframerate()
         ham = w.readframes(w.getnframes())
@@ -33,7 +28,7 @@ def wav_oku(yol, hedef_hz=HZ):
 
 
 def wav_yaz(yol, x, hz=HZ):
-    """float32 [-1, 1] ya da int16 dizisini 16-bit mono WAV olarak yazar."""
+    """float32 [-1, 1] ya da int16 dizisini 16-bit mono wav olarak yazar"""
     x = np.asarray(x)
     if x.dtype != np.int16:
         x = (np.clip(x, -1.0, 1.0) * 32767).astype('<i2')

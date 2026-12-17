@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Calisan surumleri NOTLAR.md'ye eklenecek bicimde yazar (Gorev 0.7).
+# calisan surumleri NOTLAR.md'ye eklenecek bicimde yazar (gorev 0.7)
 source "$(dirname "$0")/ortam.sh"
 git_bilgi() { [ -d "$1/.git" ] && git -C "$1" describe --tags --always 2>/dev/null || echo "yok"; }
 echo "## Surumler ($(date +%F))"

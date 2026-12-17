@@ -1,9 +1,4 @@
-"""Faz 2 sistem prompt'u: gorev tanimi + komut listesi + few-shot ornekler.
-
-Fine-tune'suz hazir model icin uzun prompt. Faz 4'te fine-tune edilen modelde
-bu prompt KISA_SISTEM_PROMPT ile degistirilecek (egitimdekiyle BIREBIR ayni).
-Prompt sabit tutulur ki llama-server KV-cache'te saklayabilsin (cache_prompt).
-"""
+"""faz 2 sistem prompt'u: gorev tanimi + komut listesi + few-shot ornekler"""
 
 KISA_SISTEM_PROMPT = "Drone komutunu JSON'a çevir."
 

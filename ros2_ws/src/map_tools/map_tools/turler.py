@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-turler.py: yakin_yere_git {tur} -> sağlayıcı etiketleri.
-LLM şemasındaki YER_TURLERI (llm/01_llm_prompt_ve_parametreler.py) ile AYNI anahtarlar olmalı.
-"""
+"""turler.py: yakin_yere_git {tur} -> sağlayıcı etiketleri"""
 
 TURLER = {
     'hastane':   {'osm': ['amenity=hospital'], 'google': ['hospital'], 'ad': 'hastane'},

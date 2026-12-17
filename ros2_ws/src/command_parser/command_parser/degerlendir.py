@@ -29,12 +29,12 @@ def varsayilan_veri():
         from ament_index_python.packages import get_package_share_directory
         return os.path.join(get_package_share_directory('command_parser'), 'data',
                             'metin_test_seti.jsonl')
-    except Exception:  # ROS yok ya da paket kurulu degil: kaynak agacindan oku
+    except Exception:  # ros yok ya da paket kurulu degil: kaynak agacindan oku
         return os.path.join(os.path.dirname(__file__), '..', 'data', 'metin_test_seti.jsonl')
 
 
 def _ornege_cevir(satir):
-    if 'messages' in satir:           # Faz 4 chat bicimi: user = normalize metin, assistant = JSON
+    if 'messages' in satir:  # faz 4 chat bicimi: user = normalize metin, assistant = json
         return {'metin': satir['messages'][1]['content'],
                 'beklenen': json.loads(satir['messages'][2]['content'])}
     return satir

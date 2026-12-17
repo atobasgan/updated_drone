@@ -1,4 +1,4 @@
-"""Faz 4 veri uretimi: etiketler dogru mu, kontroller calisiyor mu, bolumler sizdiriyor mu?"""
+"""faz 4 veri uretimi: etiketler dogru mu, kontroller calisiyor mu, bolumler sizdiriyor mu?"""
 import json
 import random
 
@@ -37,7 +37,7 @@ def test_doldur_etiketi_cumleyle_tutarli():
 
 def test_kurallar():
     rng = random.Random(1)
-    assert doldur(rng, '{sagsol} dön', 'don')[1]['derece'] == 90          # varsayilan 90
+    assert doldur(rng, '{sagsol} dön', 'don')[1]['derece'] == 90  # varsayilan 90
     assert doldur(rng, '{irtifa} metreye kalk', 'kalk')[1].keys() == {'komut', 'irtifa_m'}
     assert doldur(rng, '{irtifa} metreye çık', 'irtifaya_cik')[1].keys() == {'komut', 'metre'}
     assert doldur(rng, '{dakika} dakika bekle', 'bekle')[1]['saniye'] % 30 == 0
@@ -49,7 +49,7 @@ def test_kontrol_bozuk_ornekleri_yakalar():
     assert sorun('yere 10 ve 60 m in', [{'komut': 'in'}, {'komut': 'alcal', 'metre': 60}]).startswith('etikette')
     assert sorun('kalk ve orada dur', [{'komut': 'kalk'}]).startswith('acil')
     assert sorun('sağa dön', [{'komut': 'don', 'yon': 'sag', 'derece': 90}]) is None
-    assert sorun('20 yaşındayım', [{'komut': 'bilinmiyor'}]) is None       # negatifte sayi serbest
+    assert sorun('20 yaşındayım', [{'komut': 'bilinmiyor'}]) is None  # negatifte sayi serbest
 
 
 def test_cevap_json_kisa_ve_sabit():
@@ -61,7 +61,7 @@ def test_sablon_bolmesi_sizdirmaz():
     b = uret.sablonlari_bol(random.Random(42))
     idler = {ad: {g[3] for g in b[ad]} for ad in ('train', 'val', 'test')}
     assert not idler['train'] & idler['test'] and not idler['train'] & idler['val']
-    for komut in sablonlar.SABLONLAR:                         # her komuttan her bolumde sablon var
+    for komut in sablonlar.SABLONLAR:  # her komuttan her bolumde sablon var
         for ad in ('train', 'val', 'test'):
             assert any(g[1] == komut for g in b[ad]), (komut, ad)
 
@@ -89,7 +89,7 @@ def test_hata_turu(beklenen, uretilen, tur):
 
 
 def test_uretilen_veri_dosyalari_gecerli():
-    """data/ altindaki dosyalar (git'teki) kontrolleri geciyor mu? (uret.py calistirilmissa)"""
+    """data/ altindaki dosyalar (git'teki) kontrolleri geciyor mu?"""
     from finetune.data_gen.dogrula import denetle
     from finetune.ortak import VERI
     import os
@@ -103,7 +103,7 @@ def test_uretilen_veri_dosyalari_gecerli():
 
 
 def test_ikinci_tur_test_bolumunu_degistirmez():
-    """ek_sablonlar.py (Gorev 4.6) yalniz train'e girer: test/val iki turda AYNI olmali."""
+    """ek_sablonlar.py (gorev 4.6) yalniz train'e girer: test/val iki turda ayni olmali"""
     from finetune.data_gen import ek_sablonlar
     ilk = uret.sablonlari_bol(random.Random(42), ek=False)
     ikinci = uret.sablonlari_bol(random.Random(42), ek=True)
@@ -122,5 +122,5 @@ def test_ek_sablonlar_gecerli():
             cumle, adim = doldur(rng, sablon, komut)
             neden = sorun(normalize(cumle), [adim])
             assert neden is None or neden.startswith('sayi'), (cumle, neden)
-    for cumle in ek_sablonlar.EK_NEGATIFLER:                  # negatifler komut kalibina benzemesin
+    for cumle in ek_sablonlar.EK_NEGATIFLER:  # negatifler komut kalibina benzemesin
         assert sorun(normalize(cumle), [{'komut': 'bilinmiyor'}]) is None

@@ -1,9 +1,4 @@
-"""finetune/ icin ortak yollar ve bicimler.
-
-Sistem prompt'u ve sema command_parser'dan ALINIR, kopyalanmaz: egitimdeki prompt
-ile kullanimdaki prompt BIREBIR ayni olmali (YOL_HARITASI Gorev 4.7).
-Calistirma: depo kokunden  python3 -m finetune.data_gen.uret
-"""
+"""finetune/ icin ortak yollar ve bicimler"""
 import json
 import os
 import sys
@@ -18,7 +13,7 @@ from command_parser.normalize import normalize  # noqa: E402
 from command_parser.prompt import KISA_SISTEM_PROMPT  # noqa: E402
 from command_parser.schema import dogrula  # noqa: E402,F401 (kontrol.py buradan alir)
 
-# Elle yazilmis test setleri: bunlarin cumleleri egitime ASLA girmez.
+# elle yazilmis test setleri: bunlarin cumleleri egitime asla girmez
 EL_YAZISI_TESTLER = [
     os.path.join(KOK, 'recordings', 'cumleler.jsonl'),
     os.path.join(KOK, 'ros2_ws', 'src', 'command_parser', 'data', 'metin_test_seti.jsonl'),
@@ -26,18 +21,18 @@ EL_YAZISI_TESTLER = [
 
 
 def sayi(deger):
-    """50.0 -> 50, 1.5 -> 1.5 (JSON'da gereksiz '.0' token harcamasin)."""
+    """50.0 -> 50, 1.5 -> 1.5 (json'da gereksiz '.0' token harcamasin)"""
     return int(deger) if float(deger).is_integer() else deger
 
 
 def cevap_json(adimlar):
-    """Modelin uretmesi gereken cevap: tek satir, bosluksuz, sabit anahtar sirasi."""
+    """modelin uretmesi gereken cevap: tek satir, bosluksuz, sabit anahtar sirasi"""
     temiz = [{k: (sayi(v) if isinstance(v, float) else v) for k, v in a.items()} for a in adimlar]
     return json.dumps({'adimlar': temiz}, ensure_ascii=False, separators=(',', ':'))
 
 
 def sohbet_ornegi(kullanici, adimlar, **meta):
-    """Chat-JSONL satiri (KAVRAMLAR/MIMARI 6.3 ADIM 1). 'meta' egitimde kullanilmaz."""
+    """chat-jsonl satiri (KAVRAMLAR/MIMARI 6.3 adim 1)"""
     return {
         'messages': [
             {'role': 'system', 'content': KISA_SISTEM_PROMPT},
@@ -61,5 +56,5 @@ def jsonl_yaz(yol, satirlar):
 
 
 def el_yazisi_cumleler():
-    """Elle yazilmis test cumlelerinin normalize halleri (sizinti kontrolu icin)."""
+    """elle yazilmis test cumlelerinin normalize halleri (sizinti kontrolu icin)"""
     return {normalize(o['metin']) for yol in EL_YAZISI_TESTLER for o in jsonl_oku(yol)}

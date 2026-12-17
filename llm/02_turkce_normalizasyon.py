@@ -1,41 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-ADIM 2: GELİŞMİŞ TÜRKÇE METİN NORMALİZASYONU (Text Cleaning & Standardization)
-=============================================================================
-Bu modül, kullanıcıdan gelen serbest metni (ses tanıma Whisper/STT çıktısı ya da
-terminal girdisi) LLM ve Fast-Path için standart, hatasız ve temiz hale getirir.
-
-TEMEL ÖZELLİKLER VE İNCELİKLER:
-1. Türkçe Harf Duyarlı Küçültme (Case Folding: İ->i, I->ı)
-2. Yazıyla Yazılmış Sayıları Rakamlara Çevirme:
-   - "beş yüz" -> "500", "bin iki yüz" -> "1200", "bir buçuk" -> "1.5"
-   - Sayı yönelme ekleri: "yüz elliye" -> "150'ye", "dörde" -> "4'e"
-   - Zamir koruması: "ona git" cümlesindeki 'ona' zamirdir, 10'a çevrilmez!
-3. Birim Kısaltmaları ve Dönüşümleri:
-   - "2 km" -> "2000 m" (kilometre otomatik metreye çevrilir)
-   - "metre", "mt", "m" -> "m" (ve yönelme ekleri korunur: "100 m'ye çık")
-   - "sn", "saniye" -> "saniye"
-   - "dakika", "dk" -> saniyeye çevrilir ("2 dk" -> "120 saniye")
-   - "derece", "°" -> "°"
-   - "m/s", "m/sn" -> "m s"
-4. Eş Anlamlı Eylemler ve Yönler:
-   - "havalan" -> "kalk", "iniş yap" -> "in", "tırman" -> "yüksel", "asılı kal" -> "bekle"
-   - "kalkış noktasına dön" -> "eve dön"
-   - "arkana doğru" -> "geri"
-5. Dolgu ve Nezaket Temizliği:
-   - "lütfen", "rica etsem", "şey" temizlenir.
-   - "ardından", "akabinde" -> "sonra" bağlacına çevrilir.
-"""
+"""adım 2: gelişmiş türkçe metin normalizasyonu (text cleaning & standardization)"""
 
 import re
 import time
 from typing import Dict, List, Tuple, Optional
 
 
-# ==============================================================================
-# 1. SÖZLÜKLER VE HARİTALAR
-# ==============================================================================
+# 1. sözlükler ve haritalar
 
 BIRLER: Dict[str, int] = {
     'sıfır': 0, 'sifir': 0,
@@ -70,27 +42,30 @@ CARPANLAR: Dict[str, int] = {
 
 SAYI_KELIMELERI: Dict[str, int] = {**BIRLER, **ONLAR, **CARPANLAR}
 
-# Yumuşama ve hal ekleri
+# "on" (10) ile aynı yazılan zamirler (command_parser/normalize.py ile aynı küme)
+ZAMIRLER = frozenset({'ona', 'ondan', 'onda', 'onu'})
+
+# yumuşama ve hal ekleri
 YUMUSAMA: Dict[str, str] = {'dörd': 'dört', 'dord': 'dört', 'buçuğ': 'buçuk', 'bucug': 'buçuk'}
 EKLER: Tuple[str, ...] = ('den', 'dan', 'ten', 'tan', 'ye', 'ya', 'de', 'da', 'te', 'ta', 'e', 'a')
 
-# Birim desenleri
+# birim desenleri
 BIRIM_DESENI = re.compile(r"^(metre|metro?|mt|m|meter)('?)(.*)$")
 KM_DESENI = re.compile(r"^(kilometre|km)('?)(.*)$")
 DERECE_DESENI = re.compile(r"^(derece|°)('?)(.*)$")
 BIRIM_EKLERI = {'', 'ye', 'ya', 'e', 'a', 'de', 'da', 'den', 'dan', 'lik', 'lık', 'yi', 'yı', 'si', 'sı'}
 ZAMAN_DESENI = re.compile(r'^(saniye|sn|dakika|dk)\w*$')
 
-# Eş anlamlı eylemler
+# eş anlamlı eylemler
 EYLEM_ESANLAMLILARI: Dict[str, str] = {
-    # Kalkış
+    # kalkış
     "havalan": "kalk",
     "kalkış yap": "kalk",
     "kalkis yap": "kalk",
     "uçuşa geç": "kalk",
     "ucusa gec": "kalk",
     "uçuşa başla": "kalk",
-    # İniş
+    # iniş
     "yere in": "in",
     "iniş yap": "in",
     "inis yap": "in",
@@ -98,35 +73,36 @@ EYLEM_ESANLAMLILARI: Dict[str, str] = {
     "yenis yap": "in",
     "inişe geç": "in",
     "alçal ve in": "in",
-    # Yöne gitme
+    # yöne gitme
     "uç": "git",
     "uc": "git",
     "sola gir": "sola git",
     "sağa gir": "sağa git",
-    # Yükselme
+    # yükselme
     "yukarı çık": "yüksel",
     "yukari cik": "yüksel",
     "irtifa al": "yüksel",
     "tırman": "yüksel",
     "tirman": "yüksel",
-    # Alçalma
+    # alçalma
     "aşağı in": "alçal",
     "asagi in": "alçal",
     "irtifa kaybet": "alçal",
-    # Durma
+    # durma
     "fren yap": "dur",
     "hemen dur": "dur",
     "acil dur": "dur",
     "motorları durdur": "dur",
     "stop": "dur",
-    # Bekleme
+    # bekleme
     "havada kal": "bekle",
     "havada bekle": "bekle",
     "asılı kal": "bekle",
     "asili kal": "bekle",
-    "sabit dur": "bekle",
+    # "sabit dur" bir durdurma emridir: "bekle"ye çevrilirse acil yol (acil_mi) atlanır
+    "sabit dur": "dur",
     "hover yap": "bekle",
-    # Eve Dönüş
+    # eve dönüş
     "kalkış noktasına dön": "eve dön",
     "başlangıç noktasına dön": "eve dön",
     "kalkis noktasina don": "eve dön",
@@ -134,7 +110,7 @@ EYLEM_ESANLAMLILARI: Dict[str, str] = {
     "usse don": "eve dön",
     "eve git": "eve dön",
     "eve geri dön": "eve dön",
-    # Dönüş
+    # dönüş
     "burnunu çevir": "dön",
     "burnunu cevir": "dön",
     "dönüş yap": "dön",
@@ -145,7 +121,7 @@ EYLEM_ESANLAMLILARI: Dict[str, str] = {
     "° sağ olun": "° sağa dön",
 }
 
-# Yön yönelme ekleri
+# yön yönelme ekleri
 YON_HARITASI: Dict[str, str] = {
     "ona doğru": "ona", "ona dogru": "ona",
     "kuzeye doğru": "kuzey", "kuzeye": "kuzey", "kuzey yönüne": "kuzey",
@@ -161,7 +137,7 @@ YON_HARITASI: Dict[str, str] = {
     "aşağıya doğru": "aşağı", "aşağıya": "aşağı"
 }
 
-# Nezaket ve dolgu sözcükleri
+# nezaket ve dolgu sözcükleri
 DOLGU_KELIMELERI: List[str] = [
     r"\blütfen\b", r"\blutfen\b",
     r"\brica etsem\b",
@@ -172,24 +148,22 @@ DOLGU_KELIMELERI: List[str] = [
 ]
 
 
-# ==============================================================================
-# 2. YARDIMCI FONKSİYONLAR
-# ==============================================================================
+# 2. yardımcı fonksiyonlar
 
 def tr_kucuk(metin: str) -> str:
-    """Türkçe kurallarına uygun küçük harfe çevirme (İ->i, I->ı)."""
+    """türkçe küçük harf (İ->i, I->ı)"""
     return metin.replace('I', 'ı').replace('İ', 'i').lower()
 
 
 def _sayi_yaz(deger: float) -> str:
-    """Tam sayıları tamsayı (500), ondalıkları en sade biçimde (1.5) yazar."""
+    """tam sayıları tamsayı (500), ondalıkları en sade biçimde (1.5) yazar"""
     if abs(deger - round(deger)) < 1e-9:
         return str(int(round(deger)))
     return f'{deger:g}'
 
 
 def _ekli_sayi(token: str) -> Optional[Tuple[str, str]]:
-    """'elliye' -> ('elli', 'ye'); ek yoksa veya sayı değilse None."""
+    """'elliye' -> ('elli', 'ye'); ek yoksa veya sayı değilse None"""
     for ek in EKLER:
         if token.endswith(ek) and len(token) > len(ek):
             kok = token[:-len(ek)].rstrip("'")
@@ -216,7 +190,7 @@ def _rakam_mi(token: str) -> bool:
 
 
 class _Toplayici:
-    """Türkçe sayı kelimelerini soldan sağa toplar: 'bin iki yüz elli' -> 1250."""
+    """türkçe sayı kelimelerini soldan sağa toplar: 'bin iki yüz elli' -> 1250"""
     def __init__(self):
         self.toplam = 0.0
         self.grup = 0.0
@@ -240,7 +214,7 @@ class _Toplayici:
 
 
 def _sayilari_cevir(tokenler: List[str]) -> List[str]:
-    """Yazıyla olan tüm sayıları toplayarak rakama çevirir ve ekleri korur."""
+    """yazıyla olan tüm sayıları toplayarak rakama çevirir ve ekleri korur"""
     cikti = []
     i = 0
     n = len(tokenler)
@@ -256,13 +230,19 @@ def _sayilari_cevir(tokenler: List[str]) -> List[str]:
             continue
 
         # 'bir' kelimesi tek başına zamir olabilir ("bir şey")
-        if tok == 'bir' and not (_sayi_mi(sonraki) or sonraki in ('buçuk', 'bucuk') or _ekli_sayi(sonraki) or _birim_mi(sonraki)):
+        sonraki2 = tokenler[i + 2] if i + 2 < n else ''
+        ondalik_bir = (
+            sonraki in ('nokta', 'virgül', 'virgul')
+            and bool(sonraki2)
+            and (_sayi_mi(sonraki2) or _rakam_mi(sonraki2) or _ekli_sayi(sonraki2) is not None)
+        )
+        if tok == 'bir' and not (ondalik_bir or _sayi_mi(sonraki) or sonraki in ('buçuk', 'bucuk') or _ekli_sayi(sonraki) or _birim_mi(sonraki)):
             cikti.append(tok)
             i += 1
             continue
 
-        # 'ona' zamirdir ("ona doğru git") -> 10'a çevrilmez!
-        if ekli and tok == 'ona':
+        # 'on' (10) ile aynı yazılan zamir halleri: "ona doğru git", "ondan sonra" -> sayı değil!
+        if ekli and tok in ZAMIRLER:
             cikti.append(tok)
             i += 1
             continue
@@ -286,6 +266,24 @@ def _sayilari_cevir(tokenler: List[str]) -> List[str]:
     return cikti
 
 
+def _ondalik_nokta(tokenler: List[str]) -> List[str]:
+    """sözlü ondalıkları birleştirir: '0 nokta 5' -> '0.5', '2 virgül 5'e' -> '2.5'e'"""
+    cikti = []
+    i = 0
+    n = len(tokenler)
+    while i < n:
+        if i + 2 < n and tokenler[i + 1] in ('nokta', 'virgül', 'virgul') and re.fullmatch(r'\d+', tokenler[i]):
+            m = re.fullmatch(r"(\d+)('[a-zçğıöşü]+)?", tokenler[i + 2])
+            if m:
+                ek = m.group(2) or ''
+                cikti.append(f"{tokenler[i]}.{m.group(1)}{ek}")
+                i += 3
+                continue
+        cikti.append(tokenler[i])
+        i += 1
+    return cikti
+
+
 def _yarim(tokenler: List[str]) -> List[str]:
     """'yarım metre' -> '0.5 m'"""
     cikti = []
@@ -299,7 +297,7 @@ def _yarim(tokenler: List[str]) -> List[str]:
 
 
 def _birimleri_cevir(tokenler: List[str]) -> List[str]:
-    """Birimleri standartlaştırır ve ekleri korur (100 metreye -> 100 m'ye, 2 km -> 2000 m, 36 km/sa -> 10 m s)."""
+    """birimleri standartlaştırır ve ekleri korur"""
     cikti = []
     i = 0
     n = len(tokenler)
@@ -309,7 +307,16 @@ def _birimleri_cevir(tokenler: List[str]) -> List[str]:
         onceki = cikti[-1] if cikti else ''
         sayi_once = _rakam_mi(onceki)
 
-        # 0. Hız birimi: km/saat, km/sa, km/h, kilometre bölü saat -> m s (3.6'ya bölünür)
+        # 0. hız birimi: "saatte 36 kilometre", "saatte 18 km" -> m s (3.6'ya bölünür)
+        if tok == 'saatte' and i + 2 < n and _rakam_mi(sonraki):
+            km_m = KM_DESENI.match(tokenler[i + 2])
+            if km_m and km_m.group(3) in ('', 'lik', 'lık'):
+                mps_deger = round(float(sonraki) / 3.6, 2)
+                cikti.extend([_sayi_yaz(mps_deger), 'm', 's'])
+                i += 3
+                continue
+
+        # 0b. hız birimi: km/saat, km/sa, km/h, kilometre bölü saat -> m s (3.6'ya bölünür)
         if tok in ('km', 'kilometre') and sayi_once:
             if sonraki in ('bölü', 'bolu', '/') and i + 2 < n and tokenler[i + 2] in ('sa', 'saat', 'saatte', 'h'):
                 mps_deger = round(float(onceki) / 3.6, 2)
@@ -324,7 +331,7 @@ def _birimleri_cevir(tokenler: List[str]) -> List[str]:
                 i += 2
                 continue
 
-        # Hız birimi: m/s, m/sn, metre/saniye, metre bölü saniye -> m s
+        # hız birimi: m/s, m/sn, metre/saniye, metre bölü saniye -> m s
         if tok in ('m', 'mt', 'metre') and sayi_once:
             if sonraki in ('bölü', 'bolu', '/') and i + 2 < n and tokenler[i + 2] in ('s', 'sn', 'saniye'):
                 cikti.extend(['m', 's'])
@@ -335,7 +342,7 @@ def _birimleri_cevir(tokenler: List[str]) -> List[str]:
                 i += 2
                 continue
 
-        # 1. Kilometre -> Metre (2 km -> 2000 m)
+        # 1. kilometre -> metre (2 km -> 2000 m)
         m = KM_DESENI.match(tok)
         if m and m.group(3) in BIRIM_EKLERI:
             ek = m.group(3)
@@ -347,7 +354,7 @@ def _birimleri_cevir(tokenler: List[str]) -> List[str]:
             i += 1
             continue
 
-        # 2. Metre / mt / m (100 metreye -> 100 m'ye)
+        # 2. metre / mt / m (100 metreye -> 100 m'ye)
         m = BIRIM_DESENI.match(tok)
         if m and m.group(3) in BIRIM_EKLERI and (sayi_once or m.group(1) in ('metre', 'meter')):
             ek = m.group(3)
@@ -355,20 +362,20 @@ def _birimleri_cevir(tokenler: List[str]) -> List[str]:
             i += 1
             continue
 
-        # 3. Derece -> °
+        # 3. derece -> °
         m = DERECE_DESENI.match(tok)
         if m and m.group(3) in BIRIM_EKLERI:
             cikti.append('°')
             i += 1
             continue
 
-        # 4. Saniye
+        # 4. saniye
         if tok in ('sn', 'san', 'sny'):
             cikti.append('saniye')
             i += 1
             continue
 
-        # 5. Dakika -> Saniye çevrimi (1 dk -> 60 saniye)
+        # 5. dakika -> saniye çevrimi (1 dk -> 60 saniye)
         if tok in ('dk', 'dakika'):
             if sayi_once:
                 cikti[-1] = _sayi_yaz(float(onceki) * 60)
@@ -383,56 +390,47 @@ def _birimleri_cevir(tokenler: List[str]) -> List[str]:
     return cikti
 
 
-# ==============================================================================
-# 3. ANA NORMALİZASYON FONKSİYONU
-# ==============================================================================
+# 3. ana normalizasyon fonksiyonu
 
 def normalize_et(ham_metin: str) -> str:
-    """
-    Kullanıcıdan gelen ham Türkçe metni temizler ve tek biçime sokar:
-      - 'Beş Yüz Metre Yüksel!' -> '500 m yüksel'
-      - '100 metreye çık'       -> '100 m'ye çık'
-      - 'sağa 90 derece dön'    -> 'sağa 90 ° dön'
-      - 'kuzeye 50 saniye git'  -> 'kuzey 50 saniye git'
-      - 'ona doğru uç'          -> 'ona git'
-    """
+    """kullanıcıdan gelen ham türkçe metni temizler ve tek biçime sokar"""
     if not ham_metin or not ham_metin.strip():
         return ""
 
-    # 1. Türkçe kurallı küçük harf
+    # 1. türkçe kurallı küçük harf
     s = tr_kucuk(ham_metin)
 
-    # 2. Apostrof ve ondalık virgül temizliği
+    # 2. apostrof ve ondalık virgül temizliği
     s = re.sub(r"[’‘`´]", "'", s)
     s = re.sub(r'(?<=\d),(?=\d)', '.', s)
 
-    # 3. Hız birimlerini standartlaştır (m/s -> m s)
+    # 3. hız birimlerini standartlaştır (m/s -> m s)
     s = re.sub(r'(\d+(?:\.\d+)?)\s*(?:mps|m/sn|m/s)\b', r'\1 m s', s)
     s = re.sub(r'(\d+(?:\.\d+)?)\s*(?:km/h|kmh|km/sa)\b', r'\1 km/sa', s)
 
-    # 4. Derece sembolünü boşluklandır
+    # 4. derece sembolünü boşluklandır
     s = s.replace('°', ' ° ')
 
-    # 5. Zararlı noktalama işaretlerini ayıkla (sayı ondalığı . ve apostrof ' hariç)
+    # 5. zararlı noktalama işaretlerini ayıkla (sayı ondalığı . ve apostrof ' hariç)
     s = re.sub(r"[^\w\s'°.-]", " ", s)
     s = re.sub(r'(?<!\d)\.|\.(?!\d)', ' ', s)
     s = re.sub(r'[,/-]', ' ', s)
 
-    # 6. Rakam bitişiğindeki birimi ayır ("50m" -> "50 m")
+    # 6. rakam bitişiğindeki birimi ayır ("50m" -> "50 m")
     s = re.sub(r"(?<=\d)((?:kilometre|metre|derece)\w*|mt|km|m|°)(?=\s|'|$)", r' \1', s)
 
-    # 7. Dolgu ve nezaket sözcüklerini kaldır
+    # 7. dolgu ve nezaket sözcüklerini kaldır
     for kalip in DOLGU_KELIMELERI:
         s = re.sub(kalip, '', s)
 
-    # 8. Eş anlamlı eylemleri ve yön eklerini düzenle
+    # 8. eş anlamlı eylemleri ve yön eklerini düzenle
     for eski, yeni in sorted(EYLEM_ESANLAMLILARI.items(), key=lambda x: -len(x[0])):
         s = re.sub(r'\b' + re.escape(eski) + r'\b', yeni, s)
 
     for eski, yeni in sorted(YON_HARITASI.items(), key=lambda x: -len(x[0])):
         s = re.sub(r'\b' + re.escape(eski) + r'\b', yeni, s)
 
-    # 9. Adım bağlaçlarını düzenle
+    # 9. adım bağlaçlarını düzenle
     s = re.sub(r'\b(?:ardından|akabinde|daha sonra|sonrasında)\b', 'sonra', s)
 
     # 9b. 'ilerle': aynı adımda yön varsa 'git', yoksa 'ileri git'
@@ -444,27 +442,26 @@ def normalize_et(ham_metin: str) -> str:
             for p in parcalar
         )
 
-    # 10. Kelimeleri tokenleştir ve sayı/birim dönüşümlerini yap
+    # 10. kelimeleri tokenleştir ve sayı/birim dönüşümlerini yap
     tokenler = [t.strip("'") if not t.endswith("'ye") and not t.endswith("'ya") else t for t in s.split()]
     tokenler = [t for t in tokenler if t]
 
     tokenler = _yarim(tokenler)
     tokenler = _sayilari_cevir(tokenler)
+    tokenler = _ondalik_nokta(tokenler)
     tokenler = _birimleri_cevir(tokenler)
 
-    # 11. Fazla boşlukları temizle
+    # 11. fazla boşlukları temizle
     sonuc = ' '.join(tokenler)
     sonuc = re.sub(r'\s+', ' ', sonuc).strip()
     return sonuc
 
 
-# Geriye dönük uyumluluk takma adı
+# geriye dönük uyumluluk takma adı
 normalize = normalize_et
 
 
-# ==============================================================================
-# 4. KAPSAMLI TEST SENARYOLARI
-# ==============================================================================
+# 4. kapsamli test senaryolari
 
 if __name__ == "__main__":
     test_vakaları = [
@@ -484,6 +481,10 @@ if __name__ == "__main__":
         ("36 km/saat hızla kuzeye 40 metre git", "10 m s hızla kuzey 40 m git"),
         ("20 metre ileri 25 km/sa ile git", "20 m ileri 6.94 m s ile git"),
         ("8 m/sn hızla 20 metre yüksel", "8 m s hızla 20 m yüksel"),
+        ("saatte 36 kilometre hızla doğuya 80 metre git", "10 m s hızla doğu 80 m git"),
+        ("sıfır nokta beş metre yukarı çık", "0.5 m yüksel"),
+        ("bir virgül beş metre alçal", "1.5 m alçal"),
+        ("bir nokta belirle", "bir nokta belirle"),
         ("DUR!", "dur")
     ]
 

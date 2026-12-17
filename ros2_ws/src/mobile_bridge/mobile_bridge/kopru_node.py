@@ -1,24 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-kopru_node.py: Telsiz köprüsü ROS 2 düğümü (telefon <-> deneme).
-
-    Telefon ──ws://<PC>:8765/telsiz──> [telsiz_koprusu] ──> /voice/text   (std_msgs/String)
-                                                        ──> /voice/stt    (VoiceText, kaynak=telefon)
-                                                        ──> /drone/command ('dur', ACİL DUR)
-                                                        ──> /voice/iptal  (parser'da bekleyeni iptal)
-                                       <── /drone/command (parser çıktısı -> 'komut' kartı)
-                                       <── /drone/feedback (executor/parser/harita -> 'geri_bildirim')
-
-Telefon ROS'u görmez; protokol: mobile_bridge/protokol.py. Whisper: llm/09_stt_motoru.py
-(mobil_kopru/ses_koprusu.py'nin işi artık burada).
-
-    ros2 run mobile_bridge telsiz_koprusu
-    ros2 run mobile_bridge telsiz_koprusu --ros-args -p token:=GIZLI -p stt_acik:=false
-"""
+"""kopru_node.py: telsiz köprüsü ros 2 düğümü (telefon <-> deneme)"""
 
 import asyncio
+import ssl
 import importlib.util
+import os
 import secrets
 import socket
 import sys
@@ -29,19 +16,23 @@ from typing import Optional
 
 import numpy as np
 import rclpy
+from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from std_msgs.msg import Empty, String
+from std_msgs.msg import String
 
-from drone_interfaces.msg import CommandList, DroneCommand, Feedback, VoiceText
+from drone_interfaces.msg import CommandList, DroneCommand, Feedback, MetinIstegi, VoiceText
 
-from mobile_bridge.kopru import ACIL_METIN, Kopru
+from mobile_bridge.kopru import ACIL_METIN, ORTAK_TOKEN_MODLARI, Kopru
 from mobile_bridge.protokol import adim_sozlugu
+from mobile_bridge.tls import (
+    KISA_PARMAK_IZI, VARSAYILAN_DIZIN, okunur_parmak_izi, parmak_izi, sertifika_hazirla, sunucu_baglami,
+)
 from mobile_bridge.ws import sunucu_baslat
 
 
 def _stt_motoru_bul(verilen: str) -> Optional[Path]:
-    """llm/09_stt_motoru.py: parametre ya da (symlink-install'da) kaynak ağacından yukarı arama."""
+    """llm/09_stt_motoru.py: parametre ya da (symlink-install'da) kaynak ağacından yukarı arama"""
     if verilen:
         return Path(verilen).expanduser()
     for ata in Path(__file__).resolve().parents:
@@ -52,7 +43,7 @@ def _stt_motoru_bul(verilen: str) -> Optional[Path]:
 
 
 def _yerel_ip() -> str:
-    """Telefonun bağlanacağı yerel ağ adresi (UDP 'connect' paket göndermez)."""
+    """telefonun bağlanacağı yerel ağ adresi (udp 'connect' paket göndermez)"""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         try:
             s.connect(('10.255.255.255', 1))
@@ -71,24 +62,58 @@ class TelsizKoprusu(Node):
         self.yol = str(p('yol', '/telsiz').value)
         token = str(p('token', '').value)
         self.token_uretildi = not token
-        self.token = token or secrets.token_urlsafe(6)
+        self.token = token or secrets.token_urlsafe(9)
+        admin_token = str(p('admin_token', '').value)
+        self.admin_token_uretildi = not admin_token
+        self.admin_token = admin_token or secrets.token_urlsafe(12)
+        yasak_dosyasi = str(p('yasak_dosyasi', '').value)
+        self.yasak_dosyasi = Path(yasak_dosyasi).expanduser() if yasak_dosyasi else VARSAYILAN_DIZIN / 'yasaklar.json'
+        self.ortak_token_modu = str(p('ortak_token_modu', 'operator').value)
+        if self.ortak_token_modu not in ORTAK_TOKEN_MODLARI:
+            raise ValueError(f'ortak_token_modu {ORTAK_TOKEN_MODLARI} olmalı: {self.ortak_token_modu!r}')
+        kullanici_dosyasi = str(p('kullanici_dosyasi', '').value)
+        self.kullanici_dosyasi = (Path(kullanici_dosyasi).expanduser() if kullanici_dosyasi
+                                  else VARSAYILAN_DIZIN / 'kullanicilar.json')
+        self.tls = bool(p('tls', True).value)
+        self.en_cok_baglanti = int(p('en_cok_baglanti', 8).value)
+        self.ssl_baglami, self.parmak_izi = None, ''
+        if self.tls:
+            sert, anah, yeni = sertifika_hazirla(str(p('tls_sertifika', '').value),
+                                                 str(p('tls_anahtar', '').value), [_yerel_ip()])
+            self.ssl_baglami = sunucu_baglami(sert, anah)
+            self.parmak_izi = parmak_izi(sert)
+            if yeni:
+                self.get_logger().info(f'🔐 yeni TLS sertifikası üretildi: {sert}')
+        else:
+            p('tls_sertifika', '')
+            p('tls_anahtar', '')
         stt_acik = bool(p('stt_acik', True).value)
         self._stt_model = str(p('stt_model_yolu', '').value)
         self._stt_yolu = _stt_motoru_bul(str(p('stt_motoru_yolu', '').value))
 
-        self.pub_metin = self.create_publisher(String, '/voice/text', 10)
+        # kimlikli yazılı komut: parser cevabı aynı kimlikle döner (bkz. kopru.ros_komut)
+        self.pub_metin = self.create_publisher(MetinIstegi, '/voice/metin_istek', 10)
         self.pub_ses = self.create_publisher(VoiceText, '/voice/stt', 10)
         self.pub_komut = self.create_publisher(CommandList, '/drone/command', 10)
-        self.pub_iptal = self.create_publisher(Empty, '/voice/iptal', 10)
+        self.pub_iptal = self.create_publisher(String, '/voice/iptal', 10)  # data: istek kimliği ('' = hepsi)
         self.create_subscription(Feedback, '/drone/feedback', self._feedback_cb, 50)
         self.create_subscription(CommandList, '/drone/command', self._komut_cb, 10)
 
+        sema = 'wss' if self.tls else 'ws'
+        adres_tabani = f'{sema}://{_yerel_ip()}:{self.port}{self.yol}'
+        if self.tls:
+            adres_tabani += f'?parmakizi={self.parmak_izi[:KISA_PARMAK_IZI]}'
         self.kopru = Kopru(
             ros=self, token=self.token, log=self._log,
+            ortak_token_modu=self.ortak_token_modu, kullanici_dosyasi=self.kullanici_dosyasi,
+            adres_tabani=adres_tabani,
             en_uzun_konusma_s=float(p('en_uzun_konusma_s', 30.0).value),
             baglanti_koparsa_dur=bool(p('baglanti_koparsa_dur', True).value),
             olum_s=float(p('olum_s', 3.0).value),
-            komut_bekleme_s=float(p('komut_bekleme_s', 20.0).value),
+            komut_bekleme_s=float(p('komut_bekleme_s', 12.0).value),
+            en_cok_kayip_orani=float(p('en_cok_kayip_orani', 0.05).value),
+            hatali_deneme_siniri=int(p('hatali_deneme_siniri', 5).value),
+            admin_token=self.admin_token, yasak_dosyasi=self.yasak_dosyasi,
         )
         self.loop = asyncio.new_event_loop()
         self._hazir = threading.Event()
@@ -103,19 +128,67 @@ class TelsizKoprusu(Node):
         else:
             self.get_logger().warning('STT kapalı (stt_acik:=false): telefon yalnızca yazılı metin gönderebilir')
 
-        adres = f'ws://{_yerel_ip()}:{self.port}{self.yol}?token={self.token}'
+        adres = f'{sema}://{_yerel_ip()}:{self.port}{self.yol}?token={self.token}'
+        if self.tls:
+            adres += f'&parmakizi={self.parmak_izi[:KISA_PARMAK_IZI]}'
         self.get_logger().info('=' * 64)
         self.get_logger().info('📻 Telsiz köprüsü hazır. Telefonda "Sunucu adresi" olarak gir:')
         self.get_logger().info(f'   {adres}')
+        notlar = {'izleyici': 'ortak token YALNIZCA İZLEYİCİ (komut veremez): operatörler için Yönetici ekranından '
+                              'kişisel kullanıcı ekleyin',
+                  'operator': 'ortak token operatör yetkili (komut verebilir)',
+                  'kapali': 'ortak token KAPALI: yalnızca kişisel kullanıcı token\'ları girer'}
+        self.get_logger().info(f'   ({notlar[self.ortak_token_modu]})')
+        n = len(self.kopru.kullanicilar)
+        if n:
+            self.get_logger().info(f'👥 {n} kişisel kullanıcı yüklendi ({self.kullanici_dosyasi})')
         if self.token_uretildi:
             self.get_logger().info('   (token her açılışta değişir; sabit için: -p token:=...)')
+        self.get_logger().info(f'🛡 Yönetici anahtarı (uygulamada Yönetici ekranı): {self.admin_token}')
+        if self.admin_token_uretildi:
+            self.get_logger().info('   (her açılışta değişir; sabit için: -p admin_token:=...)')
+        if self.kopru.yasaklar:
+            self.get_logger().warning(f'🚫 {len(self.kopru.yasaklar)} yasaklı adres yüklendi ({self.yasak_dosyasi})')
+        if self.tls:
+            self.get_logger().info(f'🔒 TLS açık. Sertifika SHA-256: {okunur_parmak_izi(self.parmak_izi)}')
+        else:
+            self.get_logger().warning('⚠ TLS KAPALI (tls:=false): ses ve komutlar ağda şifresiz gider')
         self.get_logger().info('=' * 64)
+        self._adres_dosyasi = self._adresi_yaz(adres)
 
-    # ------------------------------------------------------------------ asyncio thread
+    def _adresi_yaz(self, adres: str) -> Optional[Path]:
+        """QR üretici (scripts/qr_olustur.py) için adresi yalnızca sahibine okunur dosyaya yazar"""
+        yol = VARSAYILAN_DIZIN / 'adres.txt'
+        try:
+            yol.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(yol, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, 'w') as f:
+                f.write(adres + '\n')
+            os.chmod(yol, 0o600)
+            return yol
+        except OSError as e:
+            self.get_logger().warning(f'adres dosyası yazılamadı ({yol}): {e}')
+            return None
+
+    # asyncio thread
+    def _asyncio_hatasi(self, loop, baglam):
+        """TLS el sıkışması yarım kalan/başarısız istemciler (sertifika reddi, kesilen bağlantı) sessiz
+        kalmasın: yöneticiye ve terminale düşer."""
+        hata = baglam.get('exception')
+        mesaj = baglam.get('message', '')
+        if isinstance(hata, (ssl.SSLError, TimeoutError, ConnectionError)) or 'SSL' in mesaj:
+            self.kopru._logla('warn', f'🔌 TLS/bağlantı hatası (istemci el sıkışamadı): {hata or mesaj}')
+        else:
+            loop.default_exception_handler(baglam)
+
     def _dongu(self):
         asyncio.set_event_loop(self.loop)
+        self.loop.set_exception_handler(self._asyncio_hatasi)
         try:
-            self.loop.run_until_complete(sunucu_baslat(self.kopru.baglanti, self.host, self.port, self.yol))
+            self.loop.run_until_complete(sunucu_baslat(
+                self.kopru.baglanti, self.host, self.port, self.yol,
+                ssl_baglami=self.ssl_baglami, en_cok_baglanti=self.en_cok_baglanti,
+                olay=self.kopru._logla))
         except BaseException as e:  # noqa: BLE001
             self._hata = e
             self._hazir.set()
@@ -125,7 +198,7 @@ class TelsizKoprusu(Node):
         self.loop.run_forever()
 
     def _log(self, seviye: str, mesaj: str):
-        # rclpy, AYNI satırdan farklı seviyede log basılmasına izin vermez: her seviye ayrı satırda.
+        # rclpy, aynı satırdan farklı seviyede log basılmasına izin vermez: her seviye ayrı satırda
         if seviye == 'warn':
             self.get_logger().warning(mesaj)
         elif seviye == 'error':
@@ -133,7 +206,7 @@ class TelsizKoprusu(Node):
         else:
             self.get_logger().info(mesaj)
 
-    # ------------------------------------------------------------------ STT
+    # stt
     def _stt_yukle(self):
         if self._stt_yolu is None or not self._stt_yolu.is_file():
             self.get_logger().error('llm/09_stt_motoru.py bulunamadı: sesli komut kapalı '
@@ -162,19 +235,25 @@ class TelsizKoprusu(Node):
     def _stt_ayarla(self, cevir, ad):
         self.kopru.stt, self.kopru.stt_motoru = cevir, ad
 
-    # ------------------------------------------------------------------ RosArayuzu (kopru çağırır)
-    def metin_yayinla(self, metin: str):
-        self.pub_metin.publish(String(data=metin))
+    # RosArayuzu (kopru çağırır)
+    def metin_yayinla(self, metin: str, istek_id: str = ''):
+        self.pub_metin.publish(MetinIstegi(metin=metin, istek_id=istek_id, kaynak='telefon'))
 
-    def ses_metni_yayinla(self, metin: str, konusma_s: float):
+    def ses_metni_yayinla(self, metin: str, konusma_s: float, t_konusma_bitti: Optional[float] = None,
+                          istek_id: str = ''):
         simdi = self.get_clock().now()
         msg = VoiceText()
         msg.metin, msg.kaynak, msg.konusma_s = metin, 'telefon', float(konusma_s)
-        msg.t_konusma_bitti = msg.t_stt_bitti = simdi.to_msg()
+        msg.istek_id = istek_id
+        msg.t_stt_bitti = simdi.to_msg()
+        # t0: telefonda tuşun bırakıldığı an. ROS saati (sim saati de olabilir) ile duvar saati
+        # karışmasın diye geçen süre (duvar saatiyle) ROS'un şimdiki zamanından çıkarılır.
+        gecen_s = max(0.0, time.time() - t_konusma_bitti) if t_konusma_bitti else 0.0
+        msg.t_konusma_bitti = (simdi - Duration(nanoseconds=int(gecen_s * 1e9))).to_msg()
         self.pub_ses.publish(msg)
 
-    def iptal_yayinla(self):
-        self.pub_iptal.publish(Empty())
+    def iptal_yayinla(self, istek_id: str = ''):
+        self.pub_iptal.publish(String(data=istek_id))
 
     def acil_dur_yayinla(self):
         msg = CommandList()
@@ -183,16 +262,18 @@ class TelsizKoprusu(Node):
         msg.t_metin_geldi = msg.t_komut_hazir = msg.t_konusma_bitti = self.get_clock().now().to_msg()
         self.pub_komut.publish(msg)
 
-    # ------------------------------------------------------------------ ROS -> kopru (thread güvenli)
+    # ros -> kopru (thread güvenli)
     def _feedback_cb(self, msg: Feedback):
-        self.loop.call_soon_threadsafe(self.kopru.ros_geri_bildirim, msg.durum, msg.mesaj)
+        self.loop.call_soon_threadsafe(self.kopru.ros_geri_bildirim, msg.durum, msg.mesaj, msg.istek_id)
 
     def _komut_cb(self, msg: CommandList):
         adimlar = [adim_sozlugu(a) for a in msg.adimlar]
         self.loop.call_soon_threadsafe(self.kopru.ros_komut, adimlar, msg.metin, msg.kaynak,
-                                       bool(msg.kuyruga_ekle))
+                                       bool(msg.kuyruga_ekle), msg.istek_id)
 
     def kapat(self):
+        if getattr(self, '_adres_dosyasi', None):
+            self._adres_dosyasi.unlink(missing_ok=True)
         self.kopru.kapat()
         self.loop.call_soon_threadsafe(self.loop.stop)
 

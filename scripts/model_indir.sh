@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Gorev 2.3: Faz 2 adaylari (fine-tune'suz) - Qwen3 0.6B ve 1.7B, GGUF Q4_K_M.
-# Not: Model surumleri hizli degisiyor; kurulum gunu Hugging Face'te bu boyut
-# sinifindaki guncel surumlere bak (MIMARI 3.7). Gerekirse URL'leri degistir.
+# gorev 2.3: faz 2 adaylari (fine-tune'suz) - Qwen3 0.6B ve 1.7B, gguf Q4_K_M
 set -euo pipefail
 source "$(dirname "$0")/ortam.sh"
 mkdir -p "$MODEL_DIR"

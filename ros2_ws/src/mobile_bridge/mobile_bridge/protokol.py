@@ -1,26 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-protokol.py: Telsiz protokolü, sürüm 1 (telefon: mobil/lib/protokol/mesajlar.dart).
-
-Tek WebSocket bağlantısı (ws://<PC>:8765/telsiz):
-  - metin çerçevesi = JSON, her mesajda "tip"
-  - ikili çerçeve   = ses parçası: [uint32 id LE][uint32 sıra LE][PCM16 LE mono 16 kHz]
-
-Telefon -> köprü                         Köprü -> telefon
-  merhaba {surum, token, rol, cihaz}       hos_geldin {rol, operator, yer_stt, ...}
-  ping {t}                                 pong {t}
-  metin {id, metin, kaynak}                komut {id, adimlar, aciklama, kaynak, ...}
-  ptt_basla {id, yalnizca_stt?}            isleniyor {id, kayip_parca}
-  <ikili ses parçaları>                    duyuldu {id, metin, kaynak, stt_ms}
-  ptt_bitti {id, parca_sayisi}             anlasilmadi {id, sebep}
-  ptt_iptal {id}                           geri_bildirim {id?, durum, mesaj}
-  iptal {id}  (komut gelmeden vazgeç)      hata {id?, kod, mesaj}
-  acil_dur {}
-
-geri_bildirim.durum: yurutuyor | tamamlandi | reddedildi | hata | bilgi | acil_dur | telsiz_koptu
-Telefon ROS'u, topic adlarını ya da executor'ın durum adlarını BİLMEZ; çeviri burada yapılır.
-"""
+"""protokol.py: telsiz protokolü, sürüm 1 (telefon: mobil/lib/protokol/mesajlar.dart)"""
 
 import json
 import struct
@@ -45,7 +25,7 @@ def json_coz(ham: str) -> Optional[Dict[str, Any]]:
 
 
 def ses_parcasi_coz(cerceve: bytes) -> Optional[Tuple[int, int, bytes]]:
-    """(konuşma_id, sıra, pcm) ya da bozuksa None."""
+    """(konuşma_id, sıra, pcm) ya da bozuksa None"""
     if len(cerceve) < SES_BASLIK.size:
         return None
     kimlik, sira = SES_BASLIK.unpack_from(cerceve)
@@ -53,14 +33,13 @@ def ses_parcasi_coz(cerceve: bytes) -> Optional[Tuple[int, int, bytes]]:
     return (kimlik, sira, pcm) if len(pcm) % ORNEK_BAYT == 0 else None
 
 
-# ------------------------------------------------------------------ executor durumu -> protokol
-# Executor (mission_executor) ve parser büyük harfli durumlar yayınlar.
+# executor durumu -> protokol
 YURUTME_DURUMLARI = {'KALKIYOR', 'YURUTULUYOR', 'INIYOR', 'EVE_DONUYOR'}
-DURGUN_DURUMLAR = {'HAVADA', 'BEKLEMEDE'}       # bir adım/görev bitti (sırada başka adım olabilir)
+DURGUN_DURUMLAR = {'HAVADA', 'BEKLEMEDE'}  # bir adım/görev bitti (sırada başka adım olabilir)
 RED_DURUMLARI = {'REDDEDILDI': 'reddedildi', 'HATA': 'hata'}
 
 
-# ------------------------------------------------------------------ komut açıklaması
+# komut açıklaması
 _YONLER = {'ileri': 'ileri', 'geri': 'geri', 'sag': 'sağa', 'sol': 'sola', 'kuzey': 'kuzeye',
            'guney': 'güneye', 'dogu': 'doğuya', 'bati': 'batıya'}
 
@@ -71,7 +50,7 @@ def _sayi(v) -> str:
 
 
 def adim_aciklamasi(a: Dict[str, Any]) -> str:
-    """DroneCommand alanlarından okunur Türkçe ('kuzeye 50 m git')."""
+    """DroneCommand alanlarından okunur türkçe ('kuzeye 50 m git')"""
     k = a.get('komut', '')
     yon = _YONLER.get(a.get('yon', ''), a.get('yon', ''))
     metre = a.get('metre', 0.0)

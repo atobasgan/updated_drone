@@ -1,28 +1,17 @@
-"""Konusma ayirici: surekli ses akisini konusma parcalarina boler (Gorev 3.3, MIMARI 3.5).
-
-Silero VAD her 512 ornekte (16 kHz'de 32 ms) bir konusma olasiligi verir.
-KonusmaAyirici bu olasiliklardan konusmanin basini ve sonunu bulur:
-  - olasilik >= esik olan cerceve konusmadir
-  - konusma basladiktan sonra bitis_sessizlik_ms boyunca sessizlik -> bitti
-    (bu bekleme dogrudan gecikmeye eklenir; 400 ile basla, sonra kisalt)
-  - basa on_kayit_ms eklenir (ilk hece kesilmesin)
-  - min_konusma_ms'den az konusma iceren parcalar atilir (klavye, tik sesi)
-  - max_konusma_s asilirsa parca zorla kesilir
-Olasilik fonksiyonu disaridan verilir; boylece mantik torch olmadan test edilir.
-"""
+"""konusma ayirici: surekli ses akisini konusma parcalarina boler (gorev 3.3, mimari 3.5)"""
 from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
 
 HZ = 16000
-CERCEVE = 512   # Silero VAD 16 kHz'de tam 512 ornek ister
+CERCEVE = 512  # silero vad 16 kHz'de tam 512 ornek ister
 
 
 @dataclass
 class Konusma:
-    ornekler: np.ndarray    # float32, 16 kHz
-    bitis_ornek: int        # akisin basindan, konusmanin bittigi anlasilan ornek
+    ornekler: np.ndarray  # float32, 16 kHz
+    bitis_ornek: int  # akisin basindan, konusmanin bittigi anlasilan ornek
 
     @property
     def sure_s(self):
@@ -50,8 +39,8 @@ class KonusmaAyirici:
     def _sifirla_parca(self):
         self.konusuyor = False
         self._parca = []
-        self._konusma = 0      # parcadaki esik ustu cerceve sayisi
-        self._sessiz = 0       # sondaki ardisik sessiz cerceve sayisi
+        self._konusma = 0  # parcadaki esik ustu cerceve sayisi
+        self._sessiz = 0  # sondaki ardisik sessiz cerceve sayisi
 
     def sifirla(self):
         self._on.clear()
@@ -62,7 +51,7 @@ class KonusmaAyirici:
             sifirla()
 
     def besle(self, ornekler):
-        """Herhangi uzunlukta float32 parca alir; biten konusmalarin listesini dondurur."""
+        """herhangi uzunlukta float32 parca alir; biten konusmalarin listesini dondurur"""
         self._tampon = np.concatenate([self._tampon, np.asarray(ornekler, np.float32)])
         biten = []
         while len(self._tampon) >= CERCEVE:
@@ -74,7 +63,7 @@ class KonusmaAyirici:
         return biten
 
     def bosalt(self):
-        """Akis bitti (dosya sonu): devam eden konusmayi bitirir."""
+        """akis bitti (dosya sonu): devam eden konusmayi bitirir"""
         return self._bitir() if self.konusuyor else None
 
     def _cerceve(self, c):
@@ -104,7 +93,7 @@ class KonusmaAyirici:
         self._on.clear()
         if konusma < self.min_cerceve:
             return None
-        # Sondaki sessizligin ~100 ms'si kalsin, gerisi STT'ye gitmesin.
+        # sondaki sessizligin ~100 ms'si kalsin, gerisi stt'ye gitmesin
         kes = max(0, sessiz - 3)
         if kes:
             parca = parca[:-kes]
@@ -112,7 +101,7 @@ class KonusmaAyirici:
 
 
 class SileroVAD:
-    """Silero VAD (pip: silero-vad). Cagrilinca 512 ornekli cercevenin olasiligini verir."""
+    """silero vad (pip: silero-vad)"""
 
     def __init__(self, thread=1):
         import torch

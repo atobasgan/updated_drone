@@ -1,28 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-ADIM 1 & 2 ENTEGRASYONU: LLM İSTEMCİSİ VE ŞEMA GÜDÜMLÜ KOMUT AYRIŞTIRMA
-=======================================================================
-Bu modül, llama-server ile haberleşen yüksek performanslı, KV-cache destekli
-ve katı JSON şeması (GBNF grammar) ile korunan LLM ayrıştırma motorudur.
-
-MİMARİ YENİLİKLER VE İNCELİKLER:
-1. Tekil Sistem Promptu + KV-Cache:
-   - Sistem kuralları ve Few-Shot örnekleri tek bir `SISTEM_PROMPT` içine gömülüdür.
-   - `cache_prompt: True` ile llama-server promptu bellekte (KV-cache) saklar.
-   - İlk istekten sonraki gecikme ~40 milisaniyeye kadar düşer.
-2. Göreli vs Mutlak İrtifa Ayrımı:
-   - "50 m yüksel" -> {"komut": "yuksel", "metre": 50} (mevcut irtifaya ekler)
-   - "50 m'ye çık" -> {"komut": "irtifaya_cik", "metre": 50} (mutlak irtifa)
-3. Birim ve Süre Duyarlılığı:
-   - "kuzeye 50 saniye git" -> {"komut": "git_yon", "yon": "kuzey", "saniye": 50}
-   - "kuzeye 50 m git"      -> {"komut": "git_yon", "yon": "kuzey", "metre": 50}
-4. Güvenlik ve "bilinmiyor" Komutu:
-   - Drone komutu olmayan konuşmalarda ("bugün hava nasıl") model `bilinmiyor` üretir.
-5. Katı JSON Şeması (anyOf + additionalProperties: False):
-   - llama-server GBNF motoru, her komut için sadece izin verilen alanların
-     üretilmesini donanımsal seviyede garanti eder.
-"""
+"""adım 1 & 2 entegrasyonu: llm istemcisi ve şema güdümlü komut ayrıştırma"""
 
 import json
 import time
@@ -33,21 +11,18 @@ import urllib.error
 from typing import List, Dict, Any, Optional, Tuple
 
 
-# ==============================================================================
-# 1. ADIM 2'DEKİ GELİŞMİŞ NORMALİZASYON MODÜLÜNÜ BAĞLAMA
-# ==============================================================================
-# Yüklenemezse hata fırlatılır (sessiz yedek yok): normalizasyonsuz LLM yanlış sayı üretebilir.
+# 1. adım 2'deki gelişmiş normalizasyon modülünü bağlama
 import importlib.util
 norm_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "02_turkce_normalizasyon.py")
 spec = importlib.util.spec_from_file_location("normalizer", norm_path)
 norm_mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(norm_mod)
 normalize_et = norm_mod.normalize_et
+tr_kucuk = norm_mod.tr_kucuk
+_GECERSIZ_YER_ADLARI = frozenset({'bilinmiyor', 'bilinmeyen', 'none', 'null'})
 
 
-# ==============================================================================
-# 2. SİSTEM PROMPTU (GÖREV TANIMI + KOMUT LİSTESİ + FEW-SHOT ÖRNEKLER)
-# ==============================================================================
+# 2. sistem promptu (görev tanımı + komut listesi + few-shot örnekler)
 KISA_SISTEM_PROMPT = "Drone komutunu JSON'a çevir."
 
 SISTEM_PROMPT = """Sen bir drone komut çeviricisisin. Kullanıcının Türkçe cümlesini JSON komut listesine çevirirsin. Sadece JSON yaz, açıklama yazma.
@@ -95,13 +70,11 @@ Kurallar:
 /no_think"""
 
 
-# ==============================================================================
-# 3. KATI JSON ŞEMASI (anyOf & additionalProperties: False)
-# ==============================================================================
+# 3. katı json şeması (anyOf & additionalProperties: False)
 YONLER = ['ileri', 'geri', 'sag', 'sol', 'kuzey', 'guney', 'dogu', 'bati']
 DON_YONLERI = ['sag', 'sol']
 YER_TURLERI = ['hastane', 'eczane', 'benzinlik', 'polis', 'itfaiye', 'okul', 'park', 'market']
-AD_MIN, AD_MAX = 2, 60      # yere_git 'ad' uzunluğu (GitHub faz5 eğitim verisiyle aynı sınır)
+AD_MIN, AD_MAX = 2, 60  # yere_git 'ad' uzunluğu (GitHub faz5 eğitim verisiyle aynı sınır)
 
 SAYI = {'type': 'number'}
 ALANLAR = {
@@ -115,7 +88,7 @@ ALANLAR = {
     'hiz': SAYI,
     'yon': {'type': 'string', 'enum': YONLER},
     'tur': {'type': 'string', 'enum': YER_TURLERI},
-    # Serbest metin: yere_git'in yer adı. Koordinatı LLM DEĞİL map_tools/harita_node bulur.
+    # serbest metin: yere_git'in yer adı
     'ad': {'type': 'string', 'minLength': AD_MIN, 'maxLength': AD_MAX},
 }
 
@@ -170,12 +143,12 @@ KOMUT_SEMASI = {
 
 
 class SemaHatasi(ValueError):
-    """JSON çıktısının beklenen drone sözleşmesine uymaması durumu."""
+    """json çıktısının beklenen drone sözleşmesine uymaması durumu"""
     pass
 
 
 def dogrula(veri: Any) -> List[Dict[str, Any]]:
-    """Gelen JSON verisini doğrular ve sayıları float'a çevirir."""
+    """gelen json verisini doğrular ve sayıları float'a çevirir"""
     if not isinstance(veri, dict) or not isinstance(veri.get('adimlar'), list):
         raise SemaHatasi('"adimlar" listesi yok')
     adimlar = veri['adimlar']
@@ -194,6 +167,7 @@ def dogrula(veri: Any) -> List[Dict[str, Any]]:
             raise SemaHatasi(f'{ad}: Beklenmeyen alan {sorted(fazla)}')
 
         yeni: Dict[str, Any] = {'komut': ad}
+        gecersiz_yer = False
         for alan in zorunlu + istege_bagli:
             if alan not in adim:
                 if alan in zorunlu:
@@ -209,27 +183,23 @@ def dogrula(veri: Any) -> List[Dict[str, Any]]:
                 if deger not in gecerli:
                     raise SemaHatasi(f'{ad}.{alan} geçersiz: {deger!r}')
             else:
-                # Serbest metin (yere_git.ad): tip + uzunluk; baştaki/sondaki boşluk ve kesme atılır
+                # serbest metin (yere_git.ad): tip + uzunluk; küçük harfe çekilir, geçersiz sahte yer adları 'bilinmiyor'a döner
                 if not isinstance(deger, str):
                     raise SemaHatasi(f'{ad}.{alan} metin değil')
-                deger = deger.strip().strip("'’").strip()
+                deger = tr_kucuk(deger.strip().strip("'’").strip())
+                if ad == 'yere_git' and deger in _GECERSIZ_YER_ADLARI:
+                    gecersiz_yer = True
+                    break
                 sema = ALANLAR[alan]
                 if not sema.get('minLength', 0) <= len(deger) <= sema.get('maxLength', 10 ** 6):
                     raise SemaHatasi(f'{ad}.{alan} uzunluğu geçersiz: {deger!r}')
             yeni[alan] = deger
-        temiz.append(yeni)
+        temiz.append({'komut': 'bilinmiyor'} if gecersiz_yer else yeni)
     return temiz
 
 
 def msg_alanlarina(adim: Dict[str, Any], varsayilan_kalkis_m: float = 3.0, varsayilan_hiz_mps: float = 5.0) -> Dict[str, Any]:
-    """
-    Şema biçimindeki adımı ROS 2 DroneCommand.msg alanlarına tam uyumlu hale getirir:
-      1. 'irtifa_m' -> 'metre'
-      2. 'mps' -> 'hiz'
-      3. 'kalk' komutunda irtifa belirtilmemişse varsayılan kalkış irtifasını (3.0m) atar.
-      4. 'git_yon' komutunda sadece 'saniye' verilmişse (metre yoksa), mesafe = saniye * hız olarak hesaplar.
-      5. 'don' komutunda yön 'sol' ise açıyı negatif (-derece), 'sag' ise pozitif (+derece) yapar.
-    """
+    """şema biçimindeki adımı ros 2 DroneCommand.msg alanlarına tam uyumlu hale getirir"""
     alanlar = dict(adim)
     if 'irtifa_m' in alanlar:
         alanlar['metre'] = float(alanlar.pop('irtifa_m'))
@@ -238,16 +208,16 @@ def msg_alanlarina(adim: Dict[str, Any], varsayilan_kalkis_m: float = 3.0, varsa
 
     komut = alanlar.get('komut', '')
 
-    # 1. Kalkışta 0.0m reddedilmesini önlemek için varsayılan irtifa
+    # 1. kalkışta 0.0m reddedilmesini önlemek için varsayılan irtifa
     if komut == 'kalk' and float(alanlar.get('metre', 0.0)) <= 0.0:
         alanlar['metre'] = float(varsayilan_kalkis_m)
 
-    # 2. Süreli yön uçuşunda ("kuzeye 10 saniye git") saniye -> metre dönüşümü
+    # 2. süreli yön uçuşunda ("kuzeye 10 saniye git") saniye -> metre dönüşümü
     if komut == 'git_yon' and float(alanlar.get('metre', 0.0)) <= 0.0 and float(alanlar.get('saniye', 0.0)) > 0.0:
         etkin_hiz = float(alanlar.get('hiz', 0.0)) or float(varsayilan_hiz_mps)
         alanlar['metre'] = round(float(alanlar['saniye']) * etkin_hiz, 2)
 
-    # 3. Dönüş komutunda sağ/sol yönünü derece işaretine yansıtma
+    # 3. dönüş komutunda sağ/sol yönünü derece işaretine yansıtma
     if komut == 'don':
         yon = str(alanlar.get('yon', '')).lower().strip()
         derece = abs(float(alanlar.get('derece', 90.0)))
@@ -256,7 +226,7 @@ def msg_alanlarina(adim: Dict[str, Any], varsayilan_kalkis_m: float = 3.0, varsa
     return alanlar
 
 
-# Kalıcı HTTP oturumu (Keep-Alive bağlantı havuzu ile her istekte TCP el sıkışmasını önler)
+# kalıcı http oturumu (keep-alive bağlantı havuzu ile her istekte tcp el sıkışmasını önler)
 try:
     import requests as _requests
     _HTTP_OTURUM = _requests.Session()
@@ -266,7 +236,7 @@ except ImportError:
 
 
 def llm_saglikli(sunucu_url: str = "http://127.0.0.1:8080", timeout_s: float = 2.0) -> bool:
-    """llama-server /health uç noktasını hızlıca (2 sn) yoklar."""
+    """llama-server /health uç noktasını hızlıca (2 sn) yoklar"""
     hedef = f"{sunucu_url.rstrip('/')}/health"
     try:
         if _HTTP_OTURUM is not None:
@@ -279,12 +249,10 @@ def llm_saglikli(sunucu_url: str = "http://127.0.0.1:8080", timeout_s: float = 2
         return False
 
 
-# ==============================================================================
-# 4. LLM İSTEMCİSİ (YÜKSEK PERFORMANSLI & KV-CACHE DESTEKLİ)
-# ==============================================================================
+# 4. llm istemcisi (yüksek performanslı & kv-cache destekli)
 
 def _json_ayikla(metin: str) -> Dict[str, Any]:
-    """Olası <think></think> artıklarını atlayıp ilk geçerli JSON nesnesini ayıklar."""
+    """olası <think></think> artıklarını atlayıp ilk geçerli json nesnesini ayıklar"""
     bas = metin.find('{')
     son = metin.rfind('}')
     if bas < 0 or son < bas:
@@ -298,13 +266,10 @@ def llm_komut_ayristir(
     sunucu_url: str = "http://127.0.0.1:8080",
     timeout_s: float = 15.0
 ) -> Optional[Dict[str, Any]]:
-    """
-    Kullanıcıdan gelen metni alır, normalize eder, KV-Cache ve JSON şeması
-    kullanarak llama-server'a gönderir ve doğrulanmış Python sözlüğü döner.
-    """
+    """kullanıcıdan gelen metni alır, normalize eder"""
     t_baslangic = time.perf_counter()
 
-    # 1. Aşama: Türkçe Normalizasyon (Adım 2)
+    # 1. aşama: türkçe normalizasyon (adım 2)
     if normalize_aktif:
         islenen_metin = normalize_et(ham_metin)
         print(f"🧹 [Normalize] \"{ham_metin}\" -> \"{islenen_metin}\"")
@@ -315,7 +280,7 @@ def llm_komut_ayristir(
         print("⚠️ Boş metin iletildi.")
         return None
 
-    # 2. Aşama: Mesaj Paketi (KV-cache için sabit KISA_SISTEM_PROMPT)
+    # 2. aşama: mesaj paketi (kv-cache için sabit KISA_SISTEM_PROMPT)
     messages = [
         {"role": "system", "content": KISA_SISTEM_PROMPT},
         {"role": "user", "content": islenen_metin}
@@ -338,7 +303,7 @@ def llm_komut_ayristir(
         }
     }
 
-    # 3. Aşama: HTTP POST İsteği (Keep-Alive Oturumu ile)
+    # 3. aşama: http post isteği (keep-alive oturumu ile)
     try:
         hedef_url = f"{sunucu_url.rstrip('/')}/v1/chat/completions"
         if _HTTP_OTURUM is not None:
@@ -364,7 +329,7 @@ def llm_komut_ayristir(
             finish_reason = choice.get("finish_reason")
             usage = cevap_json.get("usage", {})
 
-            # Eğer model hafıza sınırına çarparsa kullanıcıyı hemen uyar
+            # eğer model hafıza sınırına çarparsa kullanıcıyı hemen uyar
             if finish_reason == "length":
                 print("⚠️ [UYARI] Model context (hafıza) sınırına ulaştığı için cevap kesildi! (-c parametresini artırın)")
                 print(f"📊 Token Kullanımı: {usage}")
@@ -392,17 +357,7 @@ def llm_komut_ayristir(
 
 
 def llm_isit(sunucu_url: str = "http://127.0.0.1:8080", timeout_s: float = 25.0) -> bool:
-    """
-    Sistem açılışında Fast-Path veya Normalizasyonu baypass ederek doğrudan LLM'e
-    küçük bir istek gönderir. Amacı, 987 token'lık Sistem Promptu'nu sunucunun
-    RAM'indeki KV-Cache'e önceden doldurmaktır.
-
-    Böylece drone havadayken ilk komut verildiğinde yaşanacak 5-6 saniyelik
-    'soğuk başlangıç' (cold start) gecikmesi daha yerdeyken tüketilir.
-
-    Returns:
-        bool: Isıtma başarılıysa True, sunucu kapalı veya hata varsa False
-    """
+    """açılışta llm'e küçük bir istek atıp kv-cache'i ısıtır"""
     print("🔥 [Isıtma] LLM motoru ısıtılıyor (KV-Cache RAM'e yükleniyor)...")
     if not llm_saglikli(sunucu_url=sunucu_url, timeout_s=2.0):
         print(f"❌ [Isıtma Başarısız] llama-server ({sunucu_url}) açık değil veya yanıt vermiyor!")
@@ -410,7 +365,7 @@ def llm_isit(sunucu_url: str = "http://127.0.0.1:8080", timeout_s: float = 25.0)
 
     t0 = time.perf_counter()
 
-    # Doğrudan llama-server'a basit bir 'kalk' isteği gönderiyoruz (Fast-Path'e hiç uğramaz!)
+    # doğrudan llama-server'a basit bir 'kalk' isteği gönderiyoruz (fast-path'e hiç uğramaz!)
     sonuc = llm_komut_ayristir("kalk", normalize_aktif=False, sunucu_url=sunucu_url, timeout_s=timeout_s)
 
     gecen_sure_ms = (time.perf_counter() - t0) * 1000
@@ -423,15 +378,13 @@ def llm_isit(sunucu_url: str = "http://127.0.0.1:8080", timeout_s: float = 25.0)
         return False
 
 
-# ==============================================================================
-# 5. TEST SENARYOLARI
-# ==============================================================================
+# 5. test senaryolari
 def main():
     print("=" * 70)
     print(" 🚀 YENİ NESİL LLM KOMUT AYRIŞTIRICI TESTİ (KV-Cache & anyOf Şema)")
     print("=" * 70)
 
-    # 1. Açılışta önce motoru ısıtıyoruz
+    # 1. açılışta önce motoru ısıtıyoruz
     llm_isit()
     print("-" * 70)
 

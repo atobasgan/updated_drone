@@ -1,9 +1,8 @@
-# mission_executor -> latency_monitor. Bir komutun asama asama zaman damgalari (MIMARI 9.3).
-# Olmayan damga 0 kalir: terminalden gelen komutta t0/t1, hareket ettirmeyen komutta t5.
+# mission_executor -> latency_monitor
 string metin
-string kaynak          # acil | hizli_yol | onbellek | llm | terminal
-string ses_kaynagi     # mikrofon | dosya | telefon | bos (yazili metin)
-string sonuc           # kabul | kuyrukta | reddedildi
+string kaynak # acil | hizli_yol | onbellek | llm | terminal
+string ses_kaynagi # mikrofon | dosya | telefon | bos (yazili metin)
+string sonuc # kabul | kuyrukta | reddedildi
 builtin_interfaces/Time t0_konusma_bitti
 builtin_interfaces/Time t1_stt_bitti
 builtin_interfaces/Time t_metin_geldi

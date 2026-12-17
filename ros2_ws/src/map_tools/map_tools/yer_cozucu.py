@@ -1,19 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-yer_cozucu.py: Harita komutlarını (yere_git, yakin_yere_git) git_koordinat'a çevirir.
-ROS'tan bağımsızdır (birim testi kolay).
-
-  yere_git {ad}         -> saglayici.ara(ad, drone konumu, yarıçap)       -> git_koordinat
-  yakin_yere_git {tur}  -> saglayici.en_yakin(tur, drone konumu, yarıçap) -> git_koordinat
-
-Kurallar:
-- Bulunamadı / servis hatası / en_uzak_m'den uzak -> TÜM liste reddedilir (drone kıpırdamaz).
-- Seyir irtifası: git_koordinat'tan önce irtifa seyir_irtifasi_m'nin altındaysa araya
-  'irtifaya_cik' eklenir (alçakta yatay uçuşla engele çarpmamak için).
-- Kendiliğinden kalkış YOK: drone yerdeyse executor 'önce kalkış' diye reddeder.
-- Son söz güvenlik katmanındadır (executor geofence'i vb. yine kontrol eder).
-"""
+"""yer_cozucu.py: harita komutlarını (yere_git, yakin_yere_git) git_koordinat'a çevirir"""
 
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -28,8 +15,8 @@ HARITA_KOMUTLARI = ('yakin_yere_git', 'yere_git')
 class Konum:
     enlem: float
     boylam: float
-    irtifa_m: Optional[float] = None    # kalkış noktasına göre; bilinmiyorsa None
-    gps: bool = True                    # False: varsayılan konum kullanıldı
+    irtifa_m: Optional[float] = None  # kalkış noktasına göre; bilinmiyorsa None
+    gps: bool = True  # False: varsayılan konum kullanıldı
 
 
 @dataclass
@@ -76,7 +63,7 @@ class YerCozucu:
         self.git_koordinata_seyir = git_koordinata_seyir
 
     def gerekli_mi(self, adimlar: List[Dict[str, Any]]) -> bool:
-        """Bu liste çözücüden geçmeli mi? (yoksa olduğu gibi iletilir)"""
+        """bu liste çözücüden geçmeli mi?"""
         komutlar = {a.get('komut') for a in adimlar}
         if komutlar & set(HARITA_KOMUTLARI):
             return True

@@ -1,23 +1,5 @@
 #!/usr/bin/env python3
-"""
-Faz 3 — Adım 3.2 (Modül 2/2): Faster-Whisper STT Motoru.
-(atobasgan/drone reposundaki voice_input/stt.py ile birebir uyumlu)
-
-Bu modül, VAD'dan (07_vad_modulu.py) gelen 16 kHz float32 ses dizisini alıp
-CTranslate2 tabanlı Faster-Whisper modeliyle Türkçe metne çevirir.
-Sözlük yönlendirmesi, token sınırı kontrolü (<= 223 token), tekrar döngüsü
-ve sözlükten kopya filtrelemesi için 08_stt_sozluk_ve_filtre.py modülünü kullanır.
-
-Veri Akışı (Trace):
-  1. Konusma.ornekler (np.ndarray, float32) -> FasterWhisperSTT.cevir()
-  2. WhisperModel.transcribe() (initial_prompt=DRONE_SOZLUGU ile)
-  3. segmentleri_suz() -> 4 kademeli filtre:
-     - Tekrar döngüsü (compression_ratio > 2.4; 'Dur.' hariç atılır)
-     - Düşük güven + sessizlik (no_speech_prob > 0.6 ve avg_logprob < -1.0)
-     - Sözlükten kopya (no_speech_prob > 0.5 ve tüm kelimeler sözlükten; 'Dur.' hariç)
-     - YouTube altyazı halüsinasyonu ('altyazı', 'abone ol' vb.)
-  4. Çıktı: STTSonucu(metin, sure_ms, atilan)
-"""
+"""faz 3 - adım 3.2 (modül 2/2): faster-whisper stt motoru"""
 
 from __future__ import annotations
 
@@ -30,9 +12,7 @@ import time
 
 import numpy as np
 
-# ---------------------------------------------------------------------------
-# Sanal Ortam (venv) ve Yerel Modül Yolu Hazırlığı
-# ---------------------------------------------------------------------------
+# sanal ortam (venv) ve yerel modül yolu hazırlığı
 _BU_DIZIN = Path(__file__).resolve().parent
 _VENV_SITE = _BU_DIZIN.parent / "venv" / "lib" / "python3.14" / "site-packages"
 if _VENV_SITE.is_dir() and str(_VENV_SITE) not in sys.path:
@@ -40,7 +20,7 @@ if _VENV_SITE.is_dir() and str(_VENV_SITE) not in sys.path:
 
 
 def _yukle(modul_adi: str, dosya_adi: str):
-    """Aynı klasördeki numaralı Python modüllerini dinamik yükler."""
+    """aynı klasördeki numaralı python modüllerini dinamik yükler"""
     yol = _BU_DIZIN / dosya_adi
     spec = importlib.util.spec_from_file_location(modul_adi, yol)
     modul = importlib.util.module_from_spec(spec)
@@ -49,7 +29,7 @@ def _yukle(modul_adi: str, dosya_adi: str):
     return modul
 
 
-# Modül 1'i (Sözlük ve Filtreler) içeri aktar
+# modül 1'i (sözlük ve filtreler) içeri aktar
 _filtre = _yukle("stt_sozluk_ve_filtre", "08_stt_sozluk_ve_filtre.py")
 DRONE_SOZLUGU = _filtre.DRONE_SOZLUGU
 PROMPT_SINIRI = _filtre.PROMPT_SINIRI
@@ -58,34 +38,23 @@ siniri_kontrol_et = _filtre.siniri_kontrol_et
 segmentleri_suz = _filtre.segmentleri_suz
 kelime_farklari = _filtre.kelime_farklari
 
-# Varsayılan yerel model dizini (İnternet indirmesi gerektirmez!)
+# varsayılan yerel model dizini (internet indirmesi gerektirmez!)
 VARSAYILAN_MODEL_YOLU = str(_BU_DIZIN / "models" / "whisper-small")
 
 
-# ---------------------------------------------------------------------------
-# 1. STT ÇIKTI PAKETİ (STTSonucu)
-# ---------------------------------------------------------------------------
+# 1. stt çıktı paketi (STTSonucu)
 @dataclass
 class STTSonucu:
-    """FasterWhisperSTT.cevir() çağrısının döndürdüğü sonuç paketi.
-
-    Alanlar:
-      - metin   : Kabul edilen temiz Türkçe metin. (Elendiyse boş string "")
-      - sure_ms : Sesi metne çevirme işleminin sürdüğü süre (milisaniye).
-      - atilan  : Eğer ses halüsinasyon, tekrar veya sözlükten kopya olduğu için
-                  çöpe atıldıysa, neden atıldığını ve ne duyulduğunu tutar.
-    """
+    """FasterWhisperSTT.cevir() çağrısının döndürdüğü sonuç paketi"""
 
     metin: str
     sure_ms: float
     atilan: str = ""
 
 
-# ---------------------------------------------------------------------------
-# 2. FASTER-WHISPER STT MOTORU SINIFI
-# ---------------------------------------------------------------------------
+# 2. faster-whisper stt motoru sinifi
 class FasterWhisperSTT:
-    """Yerel CTranslate2 Whisper modeliyle sesi Türkçe metne çeviren motor."""
+    """yerel CTranslate2 whisper modeliyle sesi türkçe metne çeviren motor"""
 
     def __init__(
         self,
@@ -115,7 +84,7 @@ class FasterWhisperSTT:
         self.repetition_penalty = repetition_penalty
         self.no_repeat_ngram_size = no_repeat_ngram_size
 
-        # Modeli diskten belleğe yükle (local_files_only=True ile internete çıkmaz)
+        # modeli diskten belleğe yükle (local_files_only=True ile internete çıkmaz)
         yerel_klasor_mu = Path(model_yolu).is_dir()
         self._model = WhisperModel(
             model_yolu,
@@ -131,13 +100,13 @@ class FasterWhisperSTT:
         )
 
     def isit(self) -> float:
-        """Modeli ısıtmak (warm-up) için 1 saniyelik sessiz ses çevirir."""
+        """modeli ısıtmak (warm-up) için 1 saniyelik sessiz ses çevirir"""
         sessiz_ornek = np.zeros(16000, dtype=np.float32)
         sonuc = self.cevir(sessiz_ornek)
         return sonuc.sure_ms
 
     def cevir(self, ornekler: np.ndarray) -> STTSonucu:
-        """16 kHz float32 ses dizisini Türkçe metne çevirir ve 4 kademeli filtreden geçirir."""
+        """16 kHz float32 ses dizisini türkçe metne çevirir ve 4 kademeli filtreden geçirir"""
         if ornekler is None or len(ornekler) == 0:
             return STTSonucu(metin="", sure_ms=0.0)
 
@@ -159,7 +128,7 @@ class FasterWhisperSTT:
             no_repeat_ngram_size=self.no_repeat_ngram_size,
         )
 
-        # Segmentleri 4 aşamalı güvenlik süzgecinden geçir (tekrar, düşük güven, sözlükten kopya, halüsinasyon)
+        # segmentleri 4 aşamalı güvenlik süzgecinden geçir
         birlesik_metin, atilan_listesi = segmentleri_suz(
             segmentler,
             sozluk=self.ilk_prompt,

@@ -1,13 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-fabrika.py: 'saglayici' parametresinden sağlayıcı kurar.
-
-  'yerel'        -> yalnızca yerler.json (çevrimdışı; simülasyon)
-  'osm'          -> OpenStreetMap (Overpass + Nominatim)
-  'google'       -> Google Places (GOOGLE_MAPS_API_KEY)
-  'yerel,osm'    -> önce yerel tablo, bulunamazsa OSM (virgülle zincir)
-"""
+"""fabrika.py: 'saglayici' parametresinden sağlayıcı kurar"""
 
 from typing import Optional
 

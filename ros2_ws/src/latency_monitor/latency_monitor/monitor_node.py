@@ -1,8 +1,4 @@
-"""latency_monitor: /latency/olcum (LatencySample) -> CSV (Gorev 3.5)
-
-    ros2 run latency_monitor monitor_node --ros-args -p klasor:=~/gecikme
-    ros2 run latency_monitor ozet ~/gecikme/gecikme_<tarih>.csv
-"""
+"""latency_monitor: /latency/olcum (LatencySample) -> csv (gorev 3.5)"""
 import csv
 import datetime
 import os

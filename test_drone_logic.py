@@ -1,17 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-test_drone_logic.py
-===================
-ROS 2 drone_interfaces (DroneCommand, CommandList, Feedback) mimarisini
-ve PX4 Offboard kontrol mantığını simüle eden bağımsız test betiği.
-
-Bu dosya hiçbir harici kurulum gerektirmeden:
-1. Mesaj veri yapılarını doğrular.
-2. Güvenlik ve mantık kurallarını (Safety Checks) denetler.
-3. PX4 NED koordinat sistemini (Z eksi irtifa) simüle eder.
-4. Sıralı görevleri ve acil durum 'DUR' bypass mekanizmasını test eder.
-"""
+"""ros/px4 olmadan drone mantığını simüle eden test"""
 
 import time
 import math
@@ -19,22 +8,20 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
 
-# ==============================================================================
-# 1. BÖLÜM: ROS 2 MESAJLARININ PYTHON KARŞILIKLARI
-# ==============================================================================
+# 1. bölüm: ros 2 mesajlarının python karşılıkları
 
 @dataclass
 class DroneCommand:
     """drone_interfaces/msg/DroneCommand.msg birebir karşılığı"""
-    komut: str               # kalk, in, yuksel, alcal, irtifaya_cik, git_yon, don, git_koordinat, bekle, dur
-    metre: float = 0.0       # mesafe veya irtifa (metre)
-    derece: float = 0.0      # dönüş açısı (derece)
-    yon: str = ""            # ileri, geri, sag, sol, kuzey, guney, dogu, bati
-    enlem: float = 0.0       # WGS84 GPS enlem
-    boylam: float = 0.0      # WGS84 GPS boylam
-    tur: str = ""            # nesne/bina türü
-    saniye: float = 0.0      # bekleme süresi (saniye)
-    hiz: float = 0.0         # hedef uçuş hızı (m/s)
+    komut: str  # kalk, in, yuksel, alcal, irtifaya_cik, git_yon, don, git_koordinat, bekle, dur
+    metre: float = 0.0
+    derece: float = 0.0
+    yon: str = ""  # ileri, geri, sag, sol, kuzey, guney, dogu, bati
+    enlem: float = 0.0  # WGS84 gps enlem
+    boylam: float = 0.0  # WGS84 gps boylam
+    tur: str = ""
+    saniye: float = 0.0
+    hiz: float = 0.0
 
 
 @dataclass
@@ -48,39 +35,34 @@ class CommandList:
 @dataclass
 class Feedback:
     """drone_interfaces/msg/Feedback.msg birebir karşılığı"""
-    durum: str               # BEKLEMEDE, KALKIYOR, HAVADA, YURUTULUYOR, INIYOR, REDDEDILDI, ACIL_DURDURULDU
-    mesaj: str               # Açıklama metni
+    durum: str  # BEKLEMEDE, KALKIYOR, HAVADA, YURUTULUYOR, INIYOR, REDDEDILDI, ACIL_DURDURULDU
+    mesaj: str
     t_olusturuldu: float = field(default_factory=time.time)
 
 
-# ==============================================================================
-# 2. BÖLÜM: GÜVENLİK VE DOĞRULAMA FİLTRESİ (Safety Validator)
-# ==============================================================================
+# 2. bölüm: güvenlik ve doğrulama filtresi (safety validator)
 
 class DroneSafetyValidator:
-    """
-    LLM veya kullanıcıdan gelen komutları drona göndermeden önce
-    fiziksel limitler ve kurallar açısından denetleyen filtre.
-    """
+    """komutları drona gitmeden önce limitlere göre denetler"""
     GECERLI_KOMUTLAR = {
         "kalk", "in", "yuksel", "alcal", "irtifaya_cik",
         "git_yon", "don", "git_koordinat", "bekle", "dur", "hiz_ayarla"
     }
     GECERLI_YONLER = {"ileri", "geri", "sag", "sol", "kuzey", "guney", "dogu", "bati"}
 
-    MAX_IRTIFA = 50.0       # Maksimum güvenli tavan (metre)
-    MIN_IRTIFA = 0.5        # Minimum kalkış irtifası (metre)
-    MAX_TEKIL_MESAFE = 50.0 # Tek adımda gidilebilecek maksimum mesafe
-    MIN_HIZ = 0.5           # Asgari hız (m/s) (~1.8 km/sa)
-    MAX_HIZ = 12.0          # Azami hız (m/s) (~43.2 km/sa)
+    MAX_IRTIFA = 50.0  # maksimum güvenli tavan (metre)
+    MIN_IRTIFA = 0.5  # minimum kalkış irtifası (metre)
+    MAX_TEKIL_MESAFE = 50.0  # tek adımda gidilebilecek maksimum mesafe
+    MIN_HIZ = 0.5  # asgari hız (m/s) (~1.8 km/sa)
+    MAX_HIZ = 12.0  # azami hız (m/s) (~43.2 km/sa)
 
     @classmethod
     def dogrula(cls, cmd: DroneCommand, mevcut_irtifa: float) -> Tuple[bool, str]:
-        """Komutun güvenli olup olmadığını kontrol eder."""
+        """komutun güvenli olup olmadığını kontrol eder"""
         if cmd.komut not in cls.GECERLI_KOMUTLAR:
             return False, f"Bilinmeyen komut türü: '{cmd.komut}'"
 
-        # Özel Hız Denetimi
+        # özel hız denetimi
         if cmd.hiz != 0.0:
             if cmd.hiz < 0.0:
                 return False, f"Uçuş hızı negatif olamaz: {cmd.hiz} m/s"
@@ -128,25 +110,16 @@ class DroneSafetyValidator:
         return True, "Geçerli"
 
 
-# ==============================================================================
-# 3. BÖLÜM: SİMÜLE EDİLMİŞ DRONE KONTROLCÜSÜ (Mock PX4 Controller)
-# ==============================================================================
+# 3. bölüm: simüle edilmiş drone kontrolcüsü (mock PX4 controller)
 
 class MockDroneController:
-    """
-    ROS 2 kontrolcü düğümümüzü ve PX4 NED koordinat sistemini simüle eder.
-    NED Koordinatı:
-      X: Kuzey (North)
-      Y: Doğu (East)
-      Z: Aşağı (Down) -> DİKKAT: Yükselmek Z'yi eksi (-) yapar!
-    """
+    """ros 2 kontrolcü düğümümüzü ve PX4 ned koordinat sistemini simüle eder"""
 
     def __init__(self):
-        # Drone fiziksel durumu
-        self.x = 0.0          # metre (Kuzey)
-        self.y = 0.0          # metre (Doğu)
-        self.z = 0.0          # metre (Aşağı - Yerdeyken 0.0)
-        self.yaw = 0.0        # radyan (0 = Kuzey)
+        self.x = 0.0  # metre (kuzey)
+        self.y = 0.0  # metre (doğu)
+        self.z = 0.0  # metre (aşağı - yerdeyken 0.0)
+        self.yaw = 0.0  # radyan (0 = kuzey)
         self.durum = "BEKLEMEDE"
         self.komut_kuyrugu: List[DroneCommand] = []
         self.varsayilan_hiz: float = 5.0  # m/s (~18 km/sa)
@@ -154,7 +127,7 @@ class MockDroneController:
 
     @property
     def irtifa(self) -> float:
-        """NED koordinatında irtifa eksi Z'dir."""
+        """ned koordinatında irtifa eksi z'dir"""
         return -self.z
 
     def feedback_yayinla(self, durum: str, mesaj: str) -> Feedback:
@@ -164,22 +137,19 @@ class MockDroneController:
         return fb
 
     def acil_durdur(self):
-        """
-        Makalede ve mimaride geçen '<5ms Acil Durdurma Bypass' hattı.
-        Kuyruğu anında temizler, olduğu konuma kilitlenir.
-        """
+        """acil durdurma bypass: kuyruğu temizler, olduğu yerde kalır"""
         self.komut_kuyrugu.clear()
         self.feedback_yayinla("ACIL_DURDURULDU", "🛑 ACİL DURDURMA TETİKLENDİ! Kuyruk temizlendi, drone sabitlendi.")
 
     def gorev_listesi_al(self, cmd_list: CommandList):
-        """CommandList mesajını alır, doğrular ve sıraya koyar."""
+        """CommandList mesajını alır, doğrular ve sıraya koyar"""
         t_baslangic = time.time()
         gecikme_ms = (t_baslangic - cmd_list.t_konusma_bitti) * 1000
 
         print(f"\n📥 Yeni Komut Listesi Alındı! ({len(cmd_list.adimlar)} adım)")
         print(f"⏱️ Uçtan Uca Gecikme Ölçümü: {gecikme_ms:.2f} ms")
 
-        # Acil 'dur' komutu var mı kontrolü (Fast-path bypass)
+        # acil 'dur' komutu var mı kontrolü (fast-path bypass)
         for adim in cmd_list.adimlar:
             if adim.komut == "dur":
                 self.acil_durdur()
@@ -188,7 +158,7 @@ class MockDroneController:
         if not cmd_list.kuyruga_ekle:
             self.komut_kuyrugu.clear()
 
-        # Adımları güvenlik filtresinden geçir
+        # adımları güvenlik filtresinden geçir
         for i, adim in enumerate(cmd_list.adimlar, 1):
             gecerli, sebep = DroneSafetyValidator.dogrula(adim, self.irtifa)
             if not gecerli:
@@ -201,7 +171,7 @@ class MockDroneController:
         self._kuyrugu_yurut()
 
     def _kuyrugu_yurut(self):
-        """Kuyruktaki komutları adım adım PX4 setpoint mantığıyla yürütür."""
+        """kuyruktaki komutları adım adım PX4 setpoint mantığıyla yürütür"""
         adim_no = 1
         while self.komut_kuyrugu:
             cmd = self.komut_kuyrugu.pop(0)
@@ -217,7 +187,7 @@ class MockDroneController:
 
             if cmd.komut == "kalk":
                 self.feedback_yayinla("KALKIYOR", f"{cmd.metre:.1f} metre irtifaya kalkılıyor...")
-                # PX4 kuralı: Kalkmak eksi Z'dir
+                # PX4 kuralı: kalkmak eksi z'dir
                 self.z = -cmd.metre
                 self.feedback_yayinla("HAVADA", f"Kalkış tamamlandı. İrtifa: {self.irtifa:.1f}m (PX4 NED z={self.z:.1f})")
 
@@ -235,7 +205,6 @@ class MockDroneController:
                 self.feedback_yayinla("HAVADA", f"{cmd.metre:.1f}m alçalındı. Yeni irtifa: {self.irtifa:.1f}m")
 
             elif cmd.komut == "git_yon":
-                # Basit yön matematiği
                 if cmd.yon == "ileri":
                     self.x += cmd.metre * math.cos(self.yaw)
                     self.y += cmd.metre * math.sin(self.yaw)
@@ -280,9 +249,7 @@ class MockDroneController:
         print(f"   🚦 Durum           : {self.durum}")
 
 
-# ==============================================================================
-# 4. BÖLÜM: TEST SENARYOLARI (Test Suite)
-# ==============================================================================
+# 4. bölüm: test senaryoları (test suite)
 
 def testleri_calistir():
     drone = MockDroneController()
@@ -300,7 +267,7 @@ def testleri_calistir():
             DroneCommand(komut="bekle", saniye=2.0),
             DroneCommand(komut="in"),
         ],
-        t_konusma_bitti=time.time() - 0.085 # 85 ms önce konuşma bitmiş gibi simüle et
+        t_konusma_bitti=time.time() - 0.085  # 85 ms önce konuşma bitmiş gibi simüle et
     )
     drone.gorev_listesi_al(gorev1)
 
@@ -311,7 +278,7 @@ def testleri_calistir():
 
     tehlikeli_gorev = CommandList(
         adimlar=[
-            DroneCommand(komut="kalk", metre=150.0) # Limit aşımı!
+            DroneCommand(komut="kalk", metre=150.0)  # limit aşımı!
         ]
     )
     drone.gorev_listesi_al(tehlikeli_gorev)
@@ -324,7 +291,7 @@ def testleri_calistir():
     acil_gorev = CommandList(
         adimlar=[
             DroneCommand(komut="kalk", metre=10.0),
-            DroneCommand(komut="dur") # Öncelikli kesme!
+            DroneCommand(komut="dur")  # öncelikli kesme!
         ]
     )
     drone.gorev_listesi_al(acil_gorev)
@@ -339,7 +306,7 @@ def testleri_calistir():
             DroneCommand(komut="kalk", metre=3.0),
             # 25 km/sa = 25 / 3.6 = 6.94 m/s
             DroneCommand(komut="git_yon", yon="ileri", metre=20.0, hiz=25.0 / 3.6),
-            # Sonraki adımda hız verilmedi (0.0), otomatik 5.0 m/s (18 km/sa)'e dönmeli
+            # sonraki adımda hız verilmedi (0.0), otomatik 5.0 m/s (18 km/sa)'e dönmeli
             DroneCommand(komut="yuksel", metre=5.0),
             DroneCommand(komut="in")
         ]

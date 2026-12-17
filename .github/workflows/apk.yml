@@ -1,0 +1,79 @@
+name: Android APK Derle
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'mobil/**'
+      - '.github/workflows/apk.yml'
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Depoyu çek
+        uses: actions/checkout@v4
+
+      - name: Java 21 kur (Gradle 9.5 / AGP 9.3 için)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Flutter kur
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Sabit surum: stable guncellendikce AGP/Gradle alt sinirlari degisip derlemeyi kirmasin.
+          # Surumu yukseltirken mobil/android'deki AGP, Kotlin ve Gradle surumlerini de guncelle.
+          flutter-version: 3.50.2
+          cache: true
+
+      - name: Bağımlılıkları indir
+        working-directory: mobil
+        run: flutter pub get
+
+      - name: Maven Central 429 koruması (Google aynası)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat <<'EOF' > ~/.gradle/init.d/maven-mirror.gradle
+          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2"
+          def rewriteRepos = { repos ->
+              repos.all { repo ->
+                  if (repo instanceof MavenArtifactRepository) {
+                      def u = repo.url.toString()
+                      if (u.startsWith("https://repo.maven.apache.org/maven2") || u.startsWith("https://repo1.maven.org/maven2")) {
+                          repo.url = URI.create(mirrorUrl)
+                      }
+                  }
+              }
+          }
+          gradle.beforeSettings { settings ->
+              def pm = settings.pluginManagement.repositories
+              def m = pm.maven { url = mirrorUrl }
+              pm.remove(m)
+              pm.addFirst(m)
+              // pluginManagement'a repo eklemek Gradle'in varsayilan Plugin Portal'ini
+              // devre disi birakir. Flutter'in kendi flutter_tools/gradle derlemesi
+              // (kotlin-dsl, kotlin jvm) portala muhtac: portal ve google() geri eklenir.
+              pm.gradlePluginPortal()
+              pm.google()
+              rewriteRepos(pm)
+              rewriteRepos(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.allprojects { proj ->
+              rewriteRepos(proj.buildscript.repositories)
+              rewriteRepos(proj.repositories)
+          }
+          EOF
+
+      - name: Release APK derle (arm64 — hafif boyut)
+        working-directory: mobil
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: APK dosyasını artifact olarak yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: drone-telsiz-apk
+          path: mobil/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30

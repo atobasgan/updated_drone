@@ -1,20 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-DEBUG_LLM: LLM Sunucusunun Ham Cevabını ve Raporunu İnceleme Betiği
-==================================================================
-İstediğin herhangi bir cümleyi llama-server'a gönderip sunucunun döndüğü:
-1. Ham Metin (content)
-2. Kesilme Sebebi (finish_reason: 'stop' mu 'length' mi?)
-3. Token Kullanım Raporu (usage: prompt + completion = total)
-değerlerini ekranda net şekilde görmeni sağlar.
-"""
+"""DEBUG_LLM: llm sunucusunun ham cevabını ve raporunu inceleme betiği"""
 
 import json
 import urllib.request
 import sys
 
-# Test edilecek cümle (argüman olarak verilebilir veya varsayılan)
+# test edilecek cümle (argüman olarak verilebilir veya varsayılan)
 cumle = sys.argv[1] if len(sys.argv) > 1 else "önce 20 m yüksel sonra kuzey 50 m git"
 
 sunucu_url = "http://127.0.0.1:8080"

@@ -7,50 +7,91 @@ import '../baglanti/telsiz_istemcisi.dart';
 import '../durum/modeller.dart';
 import '../protokol/baglanti_adresi.dart';
 import '../protokol/mesajlar.dart';
+import 'oturum_bilgisi.dart';
 import 'sohbet_modelleri.dart';
 import 'sohbet_servisi.dart';
 
-/// Sohbet ekranını yer istasyonundaki telsiz köprüsüne bağlar
-/// (PC: ros2_ws/src/mobile_bridge, protokol: protokol/mesajlar.dart).
-///
-/// Telefon ROS'u, topic adlarını, komut şemasını ya da yürütücünün durum adlarını
-/// BİLMEZ; hepsini köprü çevirir:
-///   yazılan cümle        -> metin {id, metin, kaynak}
-///   internet yokken ses  -> ptt_basla {yalnizca_stt} + 20 ms ses parçaları + ptt_bitti
-///                           <- duyuldu {metin}   (Whisper yer istasyonunda; komut ÇALIŞMAZ)
-///   ACİL DUR             -> acil_dur  <- geri_bildirim {acil: true, durum: acil_dur}
-///   cevap                <- komut / geri_bildirim / anlasilmadi (gönderilen id ile)
-///
-/// Bağlantı ilk istekte kurulur, sonra açık kalır (1 sn'de bir ping). Köprü, komut
-/// vermiş telefonun bağlantısı koparsa drone'u durdurur.
-class TelsizSohbetServisi implements SohbetServisi, AcilDurdurabilir {
+class TelsizSohbetServisi implements SohbetServisi, AcilDurdurabilir, OturumBilgisiVeren, BaglantiOlayiVeren {
   TelsizSohbetServisi(
     this.adres, {
     TelsizBaglantisi? baglanti,
     this.baglantiSuresi = const Duration(seconds: 5),
-    this.cevapSuresi = const Duration(seconds: 25),
+    this.cevapSuresi = const Duration(seconds: 15),
     this.sttSuresi = const Duration(seconds: 30),
     this.acilSuresi = const Duration(seconds: 3),
-  }) : baglanti = baglanti ?? TelsizIstemcisi();
+  }) : baglanti = baglanti ?? TelsizIstemcisi() {
+    _oturumAbonesi = this.baglanti.mesajlar.listen(_oturumMesaji);
+    this.baglanti.durum.addListener(_durumDegisti);
+  }
 
-  /// Her istekte okunur: ayarlardan değişince yeniden başlatmaya gerek kalmaz.
-  /// Biçim: ws://IP:8765/telsiz?token=... (köprü açılışta terminale basar).
+  final _oturum = ValueNotifier<OturumBilgisi?>(null);
+  final _erisimHatasi = ValueNotifier<String?>(null);
+  StreamSubscription<Map<String, dynamic>>? _oturumAbonesi;
+
+  @override
+  ValueListenable<OturumBilgisi?> get oturum => _oturum;
+  @override
+  ValueListenable<String?> get erisimHatasi => _erisimHatasi;
+
+  /// Köprü oturumu kapatıp (rol değişti / iptal) bağlantı yeniden kurulunca da buradan güncellenir.
+  void _oturumMesaji(Map<String, dynamic> m) {
+    final bilgi = OturumBilgisi.hosGeldin(m);
+    if (bilgi != null) {
+      _erisimHatasi.value = null;
+      _oturum.value = bilgi;
+    } else if (m['tip'] == 'hata' && m['kod'] == 'yetkisiz') {
+      _oturum.value = null;
+      _erisimHatasi.value = _metin(m['mesaj'], 'yer istasyonu erişimi reddetti');
+    }
+  }
+
+  final _baglantiOlayi = ValueNotifier<BaglantiOlayi?>(null);
+  bool? _sonBildirilen; // true: bağlandı, false: hata; yeniden denemeler aynı hatayı tekrar göstermesin
+  int _olaySayaci = 0;
+
+  @override
+  ValueListenable<BaglantiOlayi?> get baglantiOlayi => _baglantiOlayi;
+
+  void _olayBildir(bool basarili, String mesaj) {
+    if (_sonBildirilen == basarili) return;
+    _sonBildirilen = basarili;
+    debugPrint('[telsiz] ${basarili ? "bağlanıldı" : "bağlanılamadı"}: $mesaj');
+    _baglantiOlayi.value = BaglantiOlayi(basarili: basarili, mesaj: mesaj, sayac: ++_olaySayaci);
+  }
+
+  void _durumDegisti() {
+    switch (baglanti.durum.value) {
+      case BaglantiDurumu.bagli:
+        _olayBildir(true, 'Yer istasyonuna bağlanıldı.');
+      case BaglantiDurumu.hata:
+        _olayBildir(false, baglanti.sonHata ?? 'Yer istasyonuna bağlanılamadı.');
+      case BaglantiDurumu.kopuk:
+        _sonBildirilen = null;
+      case BaglantiDurumu.baglaniyor:
+        break;
+    }
+    final o = _oturum.value;
+    if (o != null && o.bagli && baglanti.durum.value != BaglantiDurumu.bagli) _oturum.value = o.kopuk();
+  }
+
+  @override
+  Future<void> oturumuAc() async {
+    try {
+      await _baglan();
+    } catch (_) {
+      // adres yok / köprü kapalı: ilk kullanımda zaten anlaşılır hata gösterilir
+    }
+  }
+
   final String Function() adres;
   final TelsizBaglantisi baglanti;
 
-  /// Bağlanma + hos_geldin için en uzun bekleme.
   final Duration baglantiSuresi;
 
-  /// İlk cevaba (komut / anlaşılmadı) kadar en uzun bekleme. Komut geldikten sonra
-  /// süre sınırı yok: uçuş uzun sürebilir, turu köprü bitirir.
-  /// Köprünün kendi süresinden (komut_bekleme_s = 20 sn) UZUN olmalı: önce köprü
-  /// vazgeçip parser'ı iptal etsin. Telefon yine de vazgeçerse köprüye 'iptal' yollar.
   final Duration cevapSuresi;
 
-  /// Ses -> yazı için taban bekleme; üstüne kaydın süresi eklenir.
   final Duration sttSuresi;
 
-  /// ACİL DUR onayı için bekleme.
   final Duration acilSuresi;
 
   BaglantiAdresi? _adres;
@@ -69,11 +110,10 @@ class TelsizSohbetServisi implements SohbetServisi, AcilDurdurabilir {
     _ => '$e',
   };
 
-  /// Bağlı değilse bağlanır ve köprünün 'hos_geldin'ini bekler.
   Future<void> _baglan() async {
     final a = BaglantiAdresi.coz(adres());
     if (a == null) {
-      throw const FormatException('ws://IP:8765/telsiz?token=... biçiminde olmalı (sağ üst menü → Sunucu adresi)');
+      throw const FormatException('wss://IP:8765/telsiz?token=...&parmakizi=... biçiminde olmalı (sağ üst menü → Sunucu adresi)');
     }
     if (_bagli && a == _adres) return;
     final simdiki = baglanti.durum.value;
@@ -112,15 +152,7 @@ class TelsizSohbetServisi implements SohbetServisi, AcilDurdurabilir {
     StreamSubscription<Map<String, dynamic>>? abonelik;
     Timer? zamanlayici;
     var kapandi = false;
-    var gonderildi = false;
-    var komutGeldi = false;
     final kimlik = _yeniId();
-
-    /// Komut henüz anlaşılmadan vazgeçildi (zaman aşımı / ■): köprü parser'daki
-    /// cümleyi iptal etsin, sonradan çözülüp drone'u hareket ettirmesin.
-    void iptalEt() {
-      if (gonderildi && !komutGeldi && _bagli) baglanti.gonder('iptal', {'id': kimlik});
-    }
 
     void kapat([SohbetOlayi? son]) {
       if (kapandi) return;
@@ -141,7 +173,6 @@ class TelsizSohbetServisi implements SohbetServisi, AcilDurdurabilir {
       zamanlayici?.cancel();
       switch (m['tip']) {
         case 'komut':
-          komutGeldi = true;
           akis.add(AdimOlayi('Anlaşıldı: ${_metin(m['aciklama'], 'komut alındı')}'));
         case 'anlasilmadi':
           kapat(HataOlayi(_metin(m['sebep'], 'Anlaşılamadı')));
@@ -153,7 +184,7 @@ class TelsizSohbetServisi implements SohbetServisi, AcilDurdurabilir {
               kapat(const BittiOlayi());
             case 'reddedildi' || 'hata':
               kapat(HataOlayi(metin.isEmpty ? 'Reddedildi' : metin));
-            default: // yurutuyor, bilgi: görev sürüyor
+            default:
               if (metin.isNotEmpty) akis.add(AdimOlayi(metin));
           }
         case 'hata':
@@ -174,20 +205,16 @@ class TelsizSohbetServisi implements SohbetServisi, AcilDurdurabilir {
       if (kapandi) return;
       abonelik = baglanti.mesajlar.listen(gelen);
       baglanti.durum.addListener(koptuMu);
-      zamanlayici = Timer(cevapSuresi, () {
-        iptalEt();
-        kapat(const HataOlayi('Yer istasyonu cevap vermedi (parser çalışıyor mu?)'));
-      });
+      zamanlayici = Timer(
+        cevapSuresi,
+        () => kapat(const HataOlayi('Yer istasyonu cevap vermedi (parser çalışıyor mu?)')),
+      );
       baglanti.gonder('metin', {'id': kimlik, 'metin': mesaj, 'kaynak': kaynak});
-      gonderildi = true;
     }
 
     akis = StreamController<SohbetOlayi>(
       onListen: () => unawaited(basla()),
       onCancel: () {
-        // Kullanıcı ■ ile vazgeçti ya da yeni komut verdi. Komut henüz anlaşılmadıysa
-        // köprüye bildir; anlaşıldıysa (yürütülüyorsa) DOKUNMA — durdurmak ACİL DUR'un işi.
-        if (!kapandi) iptalEt();
         kapandi = true;
         zamanlayici?.cancel();
         baglanti.durum.removeListener(koptuMu);
@@ -197,8 +224,6 @@ class TelsizSohbetServisi implements SohbetServisi, AcilDurdurabilir {
     return akis.stream;
   }
 
-  /// İnternet yokken: ham sesi yer istasyonundaki Whisper'a yollar, metni döndürür.
-  /// Komut ÇALIŞTIRMAZ (yalnizca_stt): metin yazı alanına düşer, kullanıcı gönderir.
   @override
   Future<String?> sesiYaziyaCevir(Uint8List pcm16) async {
     await _baglan();
@@ -229,8 +254,6 @@ class TelsizSohbetServisi implements SohbetServisi, AcilDurdurabilir {
     }
   }
 
-  /// ACİL DUR: parser'a ve LLM'e uğramaz. Köprü yürütücünün onayını iletir;
-  /// onay gelmezse istisna (ekranda "ACİL DUR BAŞARISIZ: ...").
   @override
   Future<void> acilDur() async {
     await _baglan();
@@ -245,5 +268,9 @@ class TelsizSohbetServisi implements SohbetServisi, AcilDurdurabilir {
     if (m['durum'] != 'acil_dur') throw StateError(_metin(m['mesaj'], 'ACİL DUR onaylanmadı'));
   }
 
-  Future<void> kapat() => baglanti.kopar();
+  Future<void> kapat() async {
+    baglanti.durum.removeListener(_durumDegisti);
+    await _oturumAbonesi?.cancel();
+    await baglanti.kopar();
+  }
 }

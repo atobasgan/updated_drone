@@ -1,12 +1,4 @@
-"""llama-server HTTP istemcisi (OpenAI uyumlu /v1/chat/completions).
-
-Hiz icin (MIMARI.txt 3.7, 9.2):
-  - temperature=0, max_tokens=128  -> deterministik, sinirli gecikme (en uzun cevap ~90 token)
-  - response_format json_schema    -> cikti %100 semaya uygun JSON
-  - cache_prompt=true              -> sistem prompt'u KV-cache'te kalir
-  - dusunme modu kapali (/no_think + enable_thinking=false)
-  - requests.Session               -> HTTP baglantisi acik tutulur (keep-alive)
-"""
+"""llama-server http istemcisi (OpenAI uyumlu /v1/chat/completions)"""
 from dataclasses import dataclass
 import json
 import time
@@ -19,8 +11,8 @@ from .schema import KOMUT_SEMASI, SemaHatasi, dogrula
 
 @dataclass
 class LLMSonuc:
-    adimlar: list = None     # dogrulanmis adim listesi (hata varsa None)
-    ham: str = ''            # modelin ham cevabi
+    adimlar: list = None  # dogrulanmis adim listesi (hata varsa None)
+    ham: str = ''
     sure_ms: float = 0.0
     hata: str = ''
 
@@ -30,13 +22,12 @@ class LLMSonuc:
 
 
 def tekrar_dongusu_mu(adimlar):
-    """Kucuk modeller bazen ayni adimi tekrarlayip durur: "kalk, kalk, kalk, ...".
-    Ayni adim 3+ kez art arda gelirse cevap gecersiz sayilir (komut uretilmez)."""
+    """kucuk modeller bazen ayni adimi tekrarlayip durur: "kalk, kalk, kalk, ..." """
     return any(adimlar[i] == adimlar[i + 1] == adimlar[i + 2] for i in range(len(adimlar) - 2))
 
 
 def _json_ayikla(metin):
-    """Olasi <think></think> artigini ya da onekleri atlayip ilk JSON nesnesini alir."""
+    """olasi <think></think> artigini ya da onekleri atlayip ilk json nesnesini alir"""
     bas = metin.find('{')
     son = metin.rfind('}')
     if bas < 0 or son < bas:
@@ -75,7 +66,7 @@ class LLMIstemcisi:
         }
 
     def cevir(self, metin):
-        """Normalize metni komut adimlarina cevirir. Hicbir zaman istisna firlatmaz."""
+        """normalize metni komut adimlarina cevirir"""
         t0 = time.perf_counter()
         try:
             yanit = self.oturum.post(f'{self.url}/v1/chat/completions',
@@ -100,5 +91,5 @@ class LLMIstemcisi:
             return False
 
     def isit(self):
-        """Acilista bir istek: model ve sistem prompt'u bellege/KV-cache'e alinir."""
+        """acilista bir istek: model ve sistem prompt'u bellege/KV-cache'e alinir"""
         return self.cevir('kalk')

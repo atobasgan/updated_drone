@@ -1,7 +1,4 @@
-"""Sablonu doldurur: "{yon} {metre} metre git" -> ("kuzeye elli metre git", adim).
-
-Etiket burada, kodla kurulur; cumleyle ayni rastgele degerden geldigi icin hatasizdir.
-"""
+"""sablonu doldurur: "{yon} {metre} metre git" -> ("kuzeye elli metre git", adim)"""
 import re
 
 from . import parametreler as p
@@ -14,7 +11,7 @@ def bosluklar(sablon):
 
 
 def doldur(rng, sablon, komut):
-    """(cumle, adim) dondurur. adim sema bicimindedir: {"komut": ..., alanlar...}."""
+    """(cumle, adim) dondurur"""
     adim = {'komut': komut}
     degerler = {}
     for ad in bosluklar(sablon):
@@ -49,12 +46,12 @@ def doldur(rng, sablon, komut):
         else:
             raise ValueError(f'bilinmeyen bosluk {{{ad}}}: {sablon}')
     if komut == 'don' and 'derece' not in adim:
-        adim['derece'] = 90                     # derecesi soylenmeyen donus
+        adim['derece'] = 90  # derecesi soylenmeyen donus
     cumle = sablon.format(**degerler)
     return cumle, _sema_sirasi(adim)
 
 
 def _sema_sirasi(adim):
-    """Anahtar sirasi sabit olsun (model hep ayni sirayi ogrensin): komut, sonra semadaki sira."""
+    """anahtar sirasi sabit olsun (model hep ayni sirayi ogrensin): komut, sonra semadaki sira"""
     sira = ['komut', 'yon', 'metre', 'irtifa_m', 'derece', 'enlem', 'boylam', 'tur', 'saniye', 'mps']
     return {k: adim[k] for k in sira if k in adim}

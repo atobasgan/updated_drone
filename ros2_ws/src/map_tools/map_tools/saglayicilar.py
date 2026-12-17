@@ -1,17 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-saglayicilar.py: Yer sağlayıcıları.
-
-  YerelSaglayici  : mission_executor/config/yerler.json (ÇEVRİMDIŞI, internet yok).
-                    Simülasyon için; TEST kayıtları uydurmadır.
-  OSMSaglayici    : yakin_yere_git -> Overpass API (etiket + yarıçap),
-                    yere_git       -> Nominatim (ad + drone çevresindeki kutu). Anahtar gerekmez.
-  GoogleSaglayici : Places API (New) searchNearby / searchText. GOOGLE_MAPS_API_KEY gerekir (ücretli).
-  ZincirSaglayici : 'yerel,osm' gibi: sırayla dener; bulunan ilk sonucu döner.
-
-Not: OSM ve Google sorguları ÇALIŞMA ANINDA internete çıkar (drone'un konumu gönderilir).
-"""
+"""saglayicilar.py: yer sağlayıcıları"""
 
 import json
 import os
@@ -24,16 +13,16 @@ from map_tools.yer import (
     HaritaHatasi, HizSinirlayici, Yer, YerSaglayici, en_yakini_sec, haversine_m, json_iste,
 )
 
-# Nominatim kullanım kuralı: tanımlayıcı bir User-Agent zorunlu (kişisel bilgi içermez).
+# nominatim kullanım kuralı: tanımlayıcı bir user-agent zorunlu (kişisel bilgi içermez)
 KULLANICI = 'deneme-drone/0.1 (Turkce sesli komutla drone simulasyonu, egitim projesi)'
 
 
 def _sade(metin: str) -> str:
-    """Karşılaştırma için: küçük harf, kesme ve fazla boşluk yok."""
+    """karşılaştırma için: küçük harf, kesme ve fazla boşluk yok"""
     return re.sub(r"\s+", " ", metin.casefold().replace("'", " ").replace("’", " ")).strip()
 
 
-# ------------------------------------------------------------------ yerel (çevrimdışı)
+# yerel (çevrimdışı)
 class YerelSaglayici(YerSaglayici):
     ad = 'yerel'
 
@@ -57,7 +46,7 @@ class YerelSaglayici(YerSaglayici):
         return yer if yer is not None and yer.mesafe_m <= yaricap_m else None
 
 
-# ------------------------------------------------------------------ OpenStreetMap
+# OpenStreetMap
 OVERPASS_URL = 'https://overpass-api.de/api/interpreter'
 NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search'
 
@@ -71,7 +60,7 @@ def overpass_sorgusu(etiketler: List[str], enlem: float, boylam: float, yaricap_
 
 
 def overpass_adaylari(cevap: dict):
-    """node kendi koordinatıyla, way/relation 'center' ile. Ad: name:tr > name > ''."""
+    """node kendi koordinatıyla, way/relation 'center' ile"""
     for e in cevap.get('elements', []):
         if e.get('type') == 'node':
             lat, lon = e.get('lat'), e.get('lon')
@@ -120,7 +109,7 @@ class OSMSaglayici(YerSaglayici):
         return yer if yer is not None and yer.mesafe_m <= yaricap_m else None
 
 
-# ------------------------------------------------------------------ Google Places (New)
+# google places (new)
 YAKIN_URL = 'https://places.googleapis.com/v1/places:searchNearby'
 METIN_URL = 'https://places.googleapis.com/v1/places:searchText'
 ALANLAR = 'places.displayName,places.location'
@@ -163,9 +152,9 @@ class GoogleSaglayici(YerSaglayici):
         return yer if yer is not None and yer.mesafe_m <= yaricap_m else None
 
 
-# ------------------------------------------------------------------ zincir
+# zincir
 class ZincirSaglayici(YerSaglayici):
-    """Sağlayıcıları sırayla dener. Biri bulursa döner; hepsi hata verirse son hatayı fırlatır."""
+    """sağlayıcıları sırayla dener, hepsi hata verirse son hatayı fırlatır"""
 
     def __init__(self, saglayicilar: List[YerSaglayici]):
         self.saglayicilar = saglayicilar

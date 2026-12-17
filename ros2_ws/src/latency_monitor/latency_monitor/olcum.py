@@ -1,12 +1,4 @@
-"""Gecikme CSV'si ve ozet tablosu (Gorev 3.5, MIMARI 9.3). ROS'tan bagimsizdir.
-
-Damgalar (nanosaniye, yoksa 0):
-  t0 konusma bitti (VAD)   t1 STT bitti        tm parser metni aldi
-  t2 komut JSON hazir      t3 yurutucu aldi    t4 ilk yeni setpoint
-  t5 telemetride hiz degisti
-Not: t0, VAD'in bitis sessizligini bekledikten SONRAki andir; konusmanin
-gercekten bittigi an t0 - bitis_sessizlik_ms'dir (dosya modunda bu bekleme yok).
-"""
+"""gecikme csv'si ve ozet tablosu (gorev 3.5, mimari 9.3)"""
 import csv
 import statistics
 
@@ -50,7 +42,7 @@ def asama_sureleri(satirlar, bas, son):
 
 
 def ozet(satirlar):
-    """{asama: {n, ort, p50, p95, aciklama}} — yalnizca iki damgasi da olan satirlar."""
+    """{asama: {n, ort, p50, p95, aciklama}} - yalnizca iki damgasi da olan satirlar"""
     sonuc = {}
     for ad, bas, son, aciklama in ASAMALAR:
         ms = asama_sureleri(satirlar, bas, son)
@@ -63,7 +55,7 @@ def ozet(satirlar):
 
 
 def en_yavas(oz):
-    """TOPLAM satirlari haric ortalamasi en buyuk asama."""
+    """toplam satirlari haric ortalamasi en buyuk asama"""
     adaylar = [(v['ort'], ad) for ad, v in oz.items() if not ad.startswith('toplam') and v['n']]
     return max(adaylar)[1] if adaylar else None
 
@@ -78,7 +70,7 @@ def tablo_md(oz, baslik=''):
 
 
 def kaynaga_gore(satirlar):
-    """Komut kaynagina (hizli_yol, llm, acil...) gore toplam sureler."""
+    """komut kaynagina (hizli_yol, llm, acil...) gore toplam sureler"""
     gruplar = {}
     for s in satirlar:
         gruplar.setdefault(s['kaynak'] or '?', []).append(s)

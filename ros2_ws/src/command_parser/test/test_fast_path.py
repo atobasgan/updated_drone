@@ -1,4 +1,4 @@
-"""Gorev 2.2: 30 basit cumlenin hepsi dogru, 10 karmasik cumlede hepsi None."""
+"""gorev 2.2: 30 basit cumlenin hepsi dogru, 10 karmasik cumlede hepsi None"""
 import time
 
 import pytest
@@ -39,7 +39,7 @@ BASIT = [
     ('dur', {'komut': 'dur'}),
     ('acil', {'komut': 'dur'}),
     ('hemen iptal', {'komut': 'dur'}),
-    # Faz 4: dakika ve km/saat normalize'da cevrilir, LLM'e gitmez
+    # faz 4: dakika ve km/saat normalize'da cevrilir, llm'e gitmez
     ('bir dakika bekle', {'komut': 'bekle', 'saniye': 60.0}),
     ('hızını beş metre bölü saniye yap', {'komut': 'hiz_ayarla', 'mps': 5.0}),
     ('hızı 36 km/saat yap', {'komut': 'hiz_ayarla', 'mps': 10.0}),

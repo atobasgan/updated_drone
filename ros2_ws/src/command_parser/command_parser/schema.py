@@ -1,14 +1,10 @@
-"""LLM <-> drone sozlesmesi: komut JSON semasi (MIMARI.txt Bolum 4).
-
-Ayni sema hem llama-server'a kisit olarak verilir (cikti %100 gecerli JSON),
-hem de gelen cevabi Python tarafinda dogrulamak icin kullanilir.
-"""
+"""llm <-> drone sozlesmesi: komut json semasi (MIMARI.txt bolum 4)"""
 
 YONLER = ['ileri', 'geri', 'sag', 'sol', 'kuzey', 'guney', 'dogu', 'bati']
 DON_YONLERI = ['sag', 'sol']
 YER_TURLERI = ['hastane', 'eczane', 'benzinlik', 'polis', 'itfaiye', 'okul', 'park', 'market']
 
-# komut -> (zorunlu alanlar, istege bagli alanlar); alan -> JSON tipi
+# komut -> (zorunlu alanlar, istege bagli alanlar); alan -> json tipi
 SAYI = {'type': 'number'}
 ALANLAR = {
     'metre': SAYI,
@@ -74,11 +70,7 @@ class SemaHatasi(ValueError):
 
 
 def dogrula(veri):
-    """Semaya uygunlugu kontrol eder, sayilari float'a cevirir; adim listesi dondurur.
-
-    llama-server sema kisitini uyguladigi icin normalde hata cikmaz; bu kontrol
-    kisit desteklenmeyen bir sunucuya ya da bozuk cevaba karsi emniyettir.
-    """
+    """semaya uygunlugu kontrol eder, sayilari float'a cevirir; adim listesi dondurur"""
     if not isinstance(veri, dict) or not isinstance(veri.get('adimlar'), list):
         raise SemaHatasi('"adimlar" listesi yok')
     adimlar = veri['adimlar']
@@ -115,30 +107,32 @@ def dogrula(veri):
 
 
 def bilinmiyor_mu(adimlar):
-    """Herhangi bir adim 'bilinmiyor' ise tum cumle anlasilmamis sayilir (temkinli)."""
+    """herhangi bir adim 'bilinmiyor' ise tum cumle anlasilmamis sayilir (temkinli)"""
     return any(a['komut'] == 'bilinmiyor' for a in adimlar)
 
 
+# sema alani -> DroneCommand.msg alani (msg'da 'mps' yok, 'hiz' var)
+MSG_ALAN_ADLARI = {'irtifa_m': 'metre', 'mps': 'hiz'}
+
+
 def msg_alanlarina(adim):
-    """Sema bicimindeki adimi DroneCommand alanlarina cevirir (irtifa_m -> metre)."""
+    """sema bicimindeki adimi DroneCommand alanlarina cevirir (irtifa_m -> metre, mps -> hiz)"""
     alanlar = dict(adim)
-    if 'irtifa_m' in alanlar:
-        alanlar['metre'] = alanlar.pop('irtifa_m')
+    for sema_adi, msg_adi in MSG_ALAN_ADLARI.items():
+        if sema_adi in alanlar:
+            alanlar[msg_adi] = alanlar.pop(sema_adi)
     return alanlar
 
 
 def msg_alanlarindan(alanlar):
-    """DroneCommand alanlarini (sozluk) sema bicimine cevirir; msg_alanlarina'nin tersi.
-
-    Sifir / bos istege bagli alanlar atilir ("kalk" irtifasi 0 = varsayilan).
-    """
+    """DroneCommand alanlarini (sozluk) sema bicimine cevirir; msg_alanlarina'nin tersi"""
     ad = alanlar['komut']
     if ad not in KOMUTLAR:
         return {'komut': ad}
     zorunlu, istege_bagli = KOMUTLAR[ad]
     adim = {'komut': ad}
     for alan in zorunlu + istege_bagli:
-        deger = alanlar.get('metre' if alan == 'irtifa_m' else alan)
+        deger = alanlar.get(MSG_ALAN_ADLARI.get(alan, alan))
         if alan in istege_bagli and not deger:
             continue
         adim[alan] = float(deger) if ALANLAR[alan]['type'] == 'number' else deger
@@ -146,7 +140,7 @@ def msg_alanlarindan(alanlar):
 
 
 def kanonik(adimlar):
-    """Karsilastirma icin: sirali anahtarlar, yuvarlanmis sayilar."""
+    """karsilastirma icin: sirali anahtarlar, yuvarlanmis sayilar"""
     return [
         tuple(sorted((k, round(v, 3) if isinstance(v, float) else v) for k, v in a.items()))
         for a in adimlar

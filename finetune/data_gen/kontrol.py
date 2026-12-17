@@ -1,14 +1,4 @@
-"""Uretilen her ornegin otomatik kontrolu (Gorev 4.1 / 4.2 KONTROL maddeleri).
-
-Bir ornek ancak su durumda veri setine girer:
-  1. Etiket semaya uyuyor (command_parser.schema.dogrula).
-  2. Etiketteki her sayi normalize edilmis cumlede AYNEN geciyor. Tek istisna:
-     derecesi soylenmeyen donusun varsayilan 90'i ("sağa dön").
-  3. Komut cumlesinde etikette OLMAYAN sayi yok. Whisper "yere kon ve 60 m in" cumlesini
-     "yere 10 ve 60 m in" yazabiliyor; bunu ogrenen model sayilari yok saymayi ogrenir.
-  4. normalize iki kez uygulaninca degismiyor (komut_cozucu tekrar normalize eder).
-  5. Cumle hizli yolun "acil" kuralina takilmiyor (dur haric): takilsa LLM'e hic gitmez.
-"""
+"""uretilen her ornegin otomatik kontrolu (gorev 4.1 / 4.2 kontrol maddeleri)"""
 from ..ortak import dogrula, normalize, sayi
 
 
@@ -25,7 +15,7 @@ SAYI_ALANLARI = ('metre', 'irtifa_m', 'derece', 'saniye', 'mps', 'enlem', 'boyla
 
 
 def sorun(norm_cumle, adimlar):
-    """Sorun yoksa None, varsa kisa aciklama."""
+    """sorun yoksa None, varsa kisa aciklama"""
     try:
         dogrula({'adimlar': adimlar})
     except ValueError as e:

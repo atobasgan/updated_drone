@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-yer.py: Harita katmanının ortak tipleri ve yardımcıları (ROS'tan bağımsız).
-
-  Yer           : bulunan yer (ad, enlem, boylam, arama noktasına mesafe, kaynak)
-  HaritaHatasi  : sağlayıcıya ulaşılamadı / cevap bozuk -> komut REDDEDİLİR, drone kıpırdamaz
-  YerSaglayici  : tüm sağlayıcıların arayüzü (en_yakin: türle, ara: adla)
-"""
+"""yer.py: harita katmanının ortak tipleri ve yardımcıları (ros'tan bağımsız)"""
 
 import json
 import math
@@ -21,7 +15,7 @@ DUNYA_YARICAPI_M = 6371000.0
 
 
 class HaritaHatasi(RuntimeError):
-    """Harita servisine ulaşılamadı, zaman aşımı ya da geçersiz cevap."""
+    """harita servisine ulaşılamadı, zaman aşımı ya da geçersiz cevap"""
 
 
 @dataclass(frozen=True)
@@ -29,8 +23,8 @@ class Yer:
     ad: str
     enlem: float
     boylam: float
-    mesafe_m: float     # arama noktasına yatay uzaklık
-    kaynak: str         # 'yerel' | 'osm' | 'google'
+    mesafe_m: float  # arama noktasına yatay uzaklık
+    kaynak: str  # 'yerel' | 'osm' | 'google'
 
 
 def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -42,7 +36,7 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 def en_yakini_sec(adaylar: Iterable[Tuple[str, float, float]], enlem: float, boylam: float,
                   kaynak: str) -> Optional[Yer]:
-    """(ad, enlem, boylam) adaylarından arama noktasına en yakınını Yer olarak döner; yoksa None."""
+    """(ad, enlem, boylam) adaylarından arama noktasına en yakınını yer olarak döner; yoksa None"""
     en_iyi = None
     for ad, lat, lon in adaylar:
         d = haversine_m(enlem, boylam, lat, lon)
@@ -52,7 +46,7 @@ def en_yakini_sec(adaylar: Iterable[Tuple[str, float, float]], enlem: float, boy
 
 
 class YerSaglayici:
-    """Sağlayıcı arayüzü. Bulunamazsa None, servis hatasında HaritaHatasi."""
+    """sağlayıcı arayüzü: bulunamazsa None, servis hatasında HaritaHatasi"""
     ad = 'temel'
 
     def en_yakin(self, tur: str, enlem: float, boylam: float, yaricap_m: float) -> Optional[Yer]:
@@ -64,10 +58,7 @@ class YerSaglayici:
 
 def json_iste(url: str, zaman_asimi: float, *, params: Optional[dict] = None,
               veri: Optional[bytes] = None, basliklar: Optional[dict] = None):
-    """
-    HTTP GET (veri yoksa) ya da POST isteği atıp JSON döner. Standart kütüphane (urllib):
-    ek paket gerekmez. Her türlü ağ/biçim hatası HaritaHatasi'na çevrilir.
-    """
+    """http get (veri yoksa) ya da post isteği atıp json döner"""
     if params:
         url = f"{url}?{urllib.parse.urlencode(params)}"
     istek = urllib.request.Request(url, data=veri, headers=basliklar or {},
@@ -84,7 +75,7 @@ def json_iste(url: str, zaman_asimi: float, *, params: Optional[dict] = None,
 
 
 class HizSinirlayici:
-    """Ardışık istekler arasında en az 'aralik_s' bekler (Nominatim kullanım kuralı: 1 istek/sn)."""
+    """ardışık istekler arasında en az 'aralik_s' bekler (nominatim kullanım kuralı: 1 istek/sn)"""
 
     def __init__(self, aralik_s: float, saat=time.monotonic, uyu=time.sleep):
         self.aralik_s, self._saat, self._uyu = aralik_s, saat, uyu

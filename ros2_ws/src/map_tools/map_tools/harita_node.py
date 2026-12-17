@@ -1,24 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-harita_node.py: Harita komutlarını koordinata çeviren ara düğüm.
-
-    parser ──/drone/command──> harita_node ──/drone/command_harita──> mission_executor
-                                   │  yere_git {ad} / yakin_yere_git {tur}
-                                   │      -> [irtifaya_cik 30] + git_koordinat {enlem, boylam}
-                                   └──/drone/feedback (BILGI / REDDEDILDI / HATA)
-
-- Harita komutu olmayan listeler BEKLEMEDEN aynen iletilir (önünde bekleyen harita işi
-  yoksa). Varsa sıraları bozulmasın diye onun arkasında kuyruğa girer.
-- Ağ sorgusu (OSM/Google, saniyeler sürebilir) tek bir işçi thread'inde yapılır;
-  ROS callback'leri hiç bloklanmaz.
-- 'dur' her şeyin önüne geçer: anında iletilir, bekleyen harita işleri iptal edilir
-  (iptal nesli). Sorgu sürerken 'dur' gelirse sonucu YAYINLANMAZ.
-- Drone konumu: PX4 VehicleLocalPosition (x, y) + referans noktası (ref_lat/ref_lon)
-  -> enlem/boylam. Konum yoksa/bayatsa varsayılan konum kullanılır ve kullanıcı uyarılır.
-
-Executor'ı bu düğümün arkasına almak için: ros2 launch map_tools harita_bringup.launch.py
-"""
+"""harita_node.py: harita komutlarını koordinata çeviren ara düğüm"""
 
 import queue
 import threading
@@ -83,7 +65,7 @@ class HaritaNode(Node):
         giris = str(p('giris_topic', '/drone/command').value)
         cikis = str(p('cikis_topic', '/drone/command_harita').value)
 
-        # Sağlayıcı kurulamazsa (bilinmeyen ad, Google anahtarı yok) düğüm AÇILMAZ.
+        # sağlayıcı kurulamazsa (bilinmeyen ad, google anahtarı yok) düğüm açılmaz
         self.cozucu = YerCozucu(
             saglayici_olustur(saglayici_adi, zaman_asimi, onbellek_s, yer_dosyasi),
             arama_yaricapi_m=float(p('arama_yaricapi_m', 3000.0).value),
@@ -102,7 +84,7 @@ class HaritaNode(Node):
         for ek in ('', '_v1'):
             self.create_subscription(VehicleLocalPosition, f'/fmu/out/vehicle_local_position{ek}',
                                      self._konum_cb, qos)
-        self._son_konum = None          # (VehicleLocalPosition, alındığı an [ns])
+        self._son_konum = None  # (VehicleLocalPosition, alındığı an [ns])
 
         self._kilit = threading.Lock()
         self._nesil = 0
@@ -113,10 +95,10 @@ class HaritaNode(Node):
         self.get_logger().info(
             f"harita_node hazır: sağlayıcı='{self.cozucu.saglayici.ad}', {giris} -> {cikis}")
 
-    # ------------------------------------------------------------------ yardımcılar
-    def _feedback(self, durum: str, mesaj: str):
+    # yardımcılar
+    def _feedback(self, durum: str, mesaj: str, istek_id: str = ''):
         fb = Feedback()
-        fb.durum, fb.mesaj = durum, mesaj
+        fb.durum, fb.mesaj, fb.istek_id = durum, mesaj, istek_id
         self.pub_feedback.publish(fb)
 
     def _konum_cb(self, msg: VehicleLocalPosition):
@@ -139,10 +121,11 @@ class HaritaNode(Node):
         yeni.t_metin_geldi, yeni.t_komut_hazir = eski.t_metin_geldi, eski.t_komut_hazir
         yeni.kuyruga_ekle, yeni.metin = eski.kuyruga_ekle, eski.metin
         yeni.kaynak, yeni.ses_kaynagi = eski.kaynak, eski.ses_kaynagi
+        yeni.istek_id = eski.istek_id  # cevap doğru telefon isteğine bağlansın
         yeni.adimlar = [adim_to_msg(a) for a in adimlar]
         return yeni
 
-    # ------------------------------------------------------------------ akış
+    # akış
     def _komut_cb(self, msg: CommandList):
         if dur_mu(msg):
             with self._kilit:
@@ -153,7 +136,10 @@ class HaritaNode(Node):
                         self._is_kuyrugu.get_nowait()
                     except queue.Empty:
                         break
-            self.pub_cikis.publish(msg)          # önce dur, sonra açıklama
+                    # işçiye hiç ulaşmayan iş: sayacı burada düşür (yoksa _bekleyen kalıcı > 0 kalır,
+                    # gecikmesiz geçiş kapanır ve her 'dur'da sahte iptal mesajı basılır)
+                    self._bekleyen = max(0, self._bekleyen - 1)
+            self.pub_cikis.publish(msg)  # önce dur, sonra açıklama
             if iptal:
                 self._feedback("REDDEDILDI", f"dur geldi: bekleyen {iptal} harita komutu iptal edildi")
             return
@@ -161,7 +147,7 @@ class HaritaNode(Node):
         adimlar = [msg_to_adim(a) for a in msg.adimlar]
         with self._kilit:
             if self._bekleyen == 0 and not self.cozucu.gerekli_mi(adimlar):
-                self.pub_cikis.publish(msg)      # harita işi yok: gecikmesiz geçiş
+                self.pub_cikis.publish(msg)  # harita işi yok: gecikmesiz geçiş
                 return
             self._bekleyen += 1
             self._is_kuyrugu.put((self._nesil, msg, adimlar))
@@ -173,7 +159,7 @@ class HaritaNode(Node):
                 self.isle(nesil, msg, adimlar)
             except Exception as e:  # noqa: BLE001 - düğüm asla ölmemeli
                 self.get_logger().error(f"harita komutu işlenemedi: {e}")
-                self._feedback("HATA", f"harita komutu işlenemedi: {e}")
+                self._feedback("HATA", f"harita komutu işlenemedi: {e}", msg.istek_id)
             finally:
                 with self._kilit:
                     self._bekleyen = max(0, self._bekleyen - 1)
@@ -188,17 +174,17 @@ class HaritaNode(Node):
                     if nesil != self._nesil:
                         return
                 self.get_logger().warning(f"❌ '{msg.metin}': {cozum.hata}")
-                self._feedback("REDDEDILDI", cozum.hata)
+                self._feedback("REDDEDILDI", cozum.hata, msg.istek_id)
                 return
             sonuc_adimlari, mesajlar = cozum.adimlar, cozum.mesajlar
 
         with self._kilit:
             if nesil != self._nesil:
-                self._feedback("REDDEDILDI", f"'{msg.metin}' dur geldiği için iptal edildi")
+                self._feedback("REDDEDILDI", f"'{msg.metin}' dur geldiği için iptal edildi", msg.istek_id)
                 return
             for m in mesajlar:
                 self.get_logger().info(f"📍 {m}")
-                self._feedback("BILGI", m)
+                self._feedback("BILGI", m, msg.istek_id)
             self.pub_cikis.publish(self.yeni_liste(msg, sonuc_adimlari))
 
 
@@ -210,7 +196,7 @@ def main(args=None):
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     except Exception:
-        if rclpy.ok():   # Ctrl+C sonrası bağlam kapanınca gelen hata normaldir
+        if rclpy.ok():  # ctrl+c sonrası bağlam kapanınca gelen hata normaldir
             raise
     finally:
         node.destroy_node()

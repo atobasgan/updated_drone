@@ -1,7 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'sohbet_kontrolcusu.dart';
+import '../admin/admin_ekrani.dart';
+import '../admin/admin_modelleri.dart' show KullaniciRolu;
+import 'oturum_bilgisi.dart';
+import 'qr_tarayici.dart';
 import 'sohbet_modelleri.dart';
 
 const _zemin = Color(0xFF212121);
@@ -17,7 +23,6 @@ ThemeData sohbetTemasi() => ThemeData(
   useMaterial3: true,
 );
 
-/// ChatGPT tarzı sohbet: üstte geçmiş, altta [metin alanı][mikrofon][gönder].
 class SohbetEkrani extends StatefulWidget {
   const SohbetEkrani({super.key, required this.kontrolcu});
 
@@ -37,17 +42,55 @@ class _SohbetEkraniState extends State<SohbetEkrani> {
   void initState() {
     super.initState();
     k.yukle();
+    unawaited(k.oturumuAc()); // giriş yapınca rol rozeti hemen görünsün
     k.addListener(_asagiKaydir);
+    k.baglantiOlayi?.addListener(_baglantiOlayiGeldi);
+  }
+
+  void _baglantiOlayiGeldi() {
+    final o = k.baglantiOlayi?.value;
+    if (o == null || !mounted) return;
+    final mesajci = ScaffoldMessenger.of(context);
+    mesajci.hideCurrentSnackBar();
+    if (o.basarili) {
+      mesajci.showSnackBar(SnackBar(
+        backgroundColor: Colors.green.shade700,
+        content: Row(children: [
+          const Icon(Icons.check_circle, color: Colors.white),
+          const SizedBox(width: 12),
+          Expanded(child: Text(o.mesaj)),
+        ]),
+      ));
+      return;
+    }
+    showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        icon: const Icon(Icons.error_outline, color: Colors.red, size: 36),
+        title: const Text('Bağlanılamadı'),
+        content: SingleChildScrollView(child: Text(o.mesaj)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Kapat')),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(c);
+              unawaited(k.oturumuAc());
+            },
+            child: const Text('Tekrar dene'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   void dispose() {
     k.removeListener(_asagiKaydir);
+    k.baglantiOlayi?.removeListener(_baglantiOlayiGeldi);
     _kaydirma.dispose();
     super.dispose();
   }
 
-  /// Yeni mesaj / yeni satır gelince listenin sonuna in.
   void _asagiKaydir() {
     final uzunluk = k.mesajlar.fold<int>(0, (t, m) => t + m.satirlar.length + 1);
     if (uzunluk == _sonUzunluk) return;
@@ -75,7 +118,11 @@ class _SohbetEkraniState extends State<SohbetEkrani> {
           controller: c,
           autofocus: true,
           keyboardType: TextInputType.url,
-          decoration: const InputDecoration(hintText: 'ws://192.168.1.20:9090'),
+          decoration: const InputDecoration(
+            hintText: 'wss://192.168.1.20:8765/telsiz?token=...&parmakizi=...',
+            helperText: 'Köprünün terminalde bastığı wss:// satırını aynen girin.\nws:// şifresizdir.',
+            helperMaxLines: 2,
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Vazgeç')),
@@ -83,7 +130,32 @@ class _SohbetEkraniState extends State<SohbetEkrani> {
         ],
       ),
     );
-    if (yeni != null) await p.setString(SohbetKontrolcusu.adresAnahtari, yeni);
+    if (yeni != null) {
+      await p.setString(SohbetKontrolcusu.adresAnahtari, yeni);
+      unawaited(k.oturumuAc());
+    }
+  }
+
+  Future<void> _yoneticiEkrani() async {
+    final p = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => AdminEkrani(adres: p.getString(SohbetKontrolcusu.adresAnahtari) ?? '')),
+    );
+  }
+
+  Future<void> _qrIleBaglan() async {
+    final adres = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const QrTarayici()),
+    );
+    if (adres == null || !mounted) return;
+    final p = await SharedPreferences.getInstance();
+    await p.setString(SohbetKontrolcusu.adresAnahtari, adres);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Adres kaydedildi; bağlanılıyor…')),
+    );
+    unawaited(k.oturumuAc());
   }
 
   @override
@@ -92,7 +164,7 @@ class _SohbetEkraniState extends State<SohbetEkrani> {
       listenable: k,
       builder: (context, _) => Scaffold(
         appBar: AppBar(
-          title: const Text('DroneVoice'),
+          title: _Kimlik(oturum: k.oturum),
           actions: [
             if (!k.internetVar)
               const Tooltip(
@@ -111,13 +183,17 @@ class _SohbetEkraniState extends State<SohbetEkrani> {
               ),
             PopupMenuButton<String>(
               onSelected: (v) {
+                if (v == 'qr') _qrIleBaglan();
+                if (v == 'yonetici') _yoneticiEkrani();
                 if (v == 'adres') _adresDialogu();
                 if (v == 'temizle') k.gecmisiTemizle();
                 if (v == 'sesli') k.sesliYaniti(!k.sesliYanit);
               },
               itemBuilder: (_) => [
                 CheckedPopupMenuItem(value: 'sesli', checked: k.sesliYanit, child: const Text('Sesli yanıt')),
+                const PopupMenuItem(value: 'qr', child: Text('QR ile bağlan')),
                 const PopupMenuItem(value: 'adres', child: Text('Sunucu adresi')),
+                const PopupMenuItem(value: 'yonetici', child: Text('Yönetici')),
                 const PopupMenuItem(value: 'temizle', child: Text('Geçmişi temizle')),
               ],
             ),
@@ -135,7 +211,8 @@ class _SohbetEkraniState extends State<SohbetEkrani> {
                       itemBuilder: (_, i) => MesajGorunumu(mesaj: k.mesajlar[i]),
                     ),
             ),
-            if (k.uyari != null)
+            if (k.komutKapaliNedeni != null) _KisitBandi(k: k),
+            if (k.uyari != null && k.uyari != k.komutKapaliNedeni)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
                 child: Text(k.uyari!, style: const TextStyle(color: Color(0xFFFF6B6B), fontSize: 13)),
@@ -146,6 +223,96 @@ class _SohbetEkraniState extends State<SohbetEkrani> {
       ),
     );
   }
+}
+
+const _rolRenkleri = {
+  KullaniciRolu.yonetici: Color(0xFFB39DDB),
+  KullaniciRolu.operator: Color(0xFF81C784),
+  KullaniciRolu.izleyici: Color(0xFFFFB74D),
+};
+
+/// Üst çubuk başlığı: uygulama adı, altında kullanıcı adı ve rol rozeti.
+class _Kimlik extends StatelessWidget {
+  const _Kimlik({required this.oturum});
+
+  final OturumBilgisi? oturum;
+
+  @override
+  Widget build(BuildContext context) {
+    final o = oturum;
+    if (o == null) return const Text('DroneVoice');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Text('DroneVoice'),
+        const SizedBox(height: 2),
+        Row(
+          children: [
+            Flexible(
+              child: Text(
+                o.kullanici.isEmpty ? 'Ortak giriş' : o.kullanici,
+                key: const Key('kullaniciAdi'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.normal, color: _soluk),
+              ),
+            ),
+            const SizedBox(width: 6),
+            _RolRozeti(oturum: o),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _RolRozeti extends StatelessWidget {
+  const _RolRozeti({required this.oturum});
+
+  final OturumBilgisi oturum;
+
+  @override
+  Widget build(BuildContext context) {
+    final renk = _rolRenkleri[oturum.rozet]!.withValues(alpha: oturum.bagli ? 1 : 0.45);
+    return Tooltip(
+      message: oturum.bagli ? 'Rolünüz: ${oturum.rozet.etiket}' : 'Bağlantı yok; son bilinen rol',
+      child: Container(
+        key: const Key('rolRozeti'),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+        decoration: BoxDecoration(
+          border: Border.all(color: renk),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Text(oturum.rozet.etiket, style: TextStyle(fontSize: 11, color: renk, fontWeight: FontWeight.w600)),
+      ),
+    );
+  }
+}
+
+/// Komut verilemiyorsa (izleyici, dolu operatör yuvası, reddedilmiş erişim) nedenini söyler.
+class _KisitBandi extends StatelessWidget {
+  const _KisitBandi({required this.k});
+
+  final SohbetKontrolcusu k;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    key: const Key('komutKapali'),
+    width: double.infinity,
+    margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+    padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+    decoration: BoxDecoration(color: const Color(0xFF3A3326), borderRadius: BorderRadius.circular(12)),
+    child: Row(
+      children: [
+        const Icon(Icons.visibility_outlined, size: 18, color: Color(0xFFFFB74D)),
+        const SizedBox(width: 8),
+        Expanded(child: Text(k.komutKapaliNedeni!, style: const TextStyle(fontSize: 13, color: _yazi))),
+        if (k.erisimHatasi != null)
+          TextButton(key: const Key('yenidenBaglan'), onPressed: k.oturumuAc, child: const Text('Yeniden dene')),
+      ],
+    ),
+  );
 }
 
 class _Bos extends StatelessWidget {
@@ -173,7 +340,6 @@ class _Bos extends StatelessWidget {
   );
 }
 
-/// Tek mesaj: kullanıcı sağda koyu baloncuk, asistan solda baloncuksuz.
 class MesajGorunumu extends StatelessWidget {
   const MesajGorunumu({super.key, required this.mesaj});
 
@@ -245,7 +411,6 @@ class MesajGorunumu extends StatelessWidget {
   }
 }
 
-/// "Yazıyor" göstergesi: yanıp sönen nokta.
 class _Yaziyor extends StatefulWidget {
   const _Yaziyor();
 
@@ -276,7 +441,6 @@ class _YaziyorState extends State<_Yaziyor> with SingleTickerProviderStateMixin 
   );
 }
 
-/// Alt çubuk: sol metin alanı (konuşma buraya yazılır), sağ altta mikrofon + gönder.
 class _Yazici extends StatelessWidget {
   const _Yazici({required this.k});
 
@@ -300,12 +464,15 @@ class _Yazici extends StatelessWidget {
                   controller: k.metin,
                   minLines: 1,
                   maxLines: 5,
-                  textInputAction: TextInputAction.send, // klavyedeki Enter de gönderir
+                  textInputAction: TextInputAction.send,
                   onSubmitted: (_) => k.gonder(),
                   style: const TextStyle(fontSize: 16),
+                  enabled: k.komutVerebilir,
                   decoration: InputDecoration(
                     border: InputBorder.none,
-                    hintText: k.yaziyaCevriliyor
+                    hintText: !k.komutVerebilir
+                        ? 'Komut gönderemezsiniz'
+                        : k.yaziyaCevriliyor
                         ? 'Ses yazıya çevriliyor…'
                         : k.dinliyor
                         ? (k.internetVar ? 'Dinleniyor…' : 'Dinleniyor… (sunucu yazıya çevirecek)')
@@ -314,7 +481,12 @@ class _Yazici extends StatelessWidget {
                   ),
                 ),
               ),
-              _Mikrofon(dinliyor: k.dinliyor, etkin: !k.bekliyor && !k.yaziyaCevriliyor, basildi: k.mikrofonDegistir),
+              _Mikrofon(
+                dinliyor: k.dinliyor,
+                etkin: k.komutVerebilir && !k.bekliyor && !k.yaziyaCevriliyor,
+                basildi: k.mikrofonDegistir,
+                kapaliNedeni: k.komutVerebilir ? null : 'Komut verme yetkiniz yok',
+              ),
               const SizedBox(width: 4),
               ListenableBuilder(
                 listenable: k.metin,
@@ -329,15 +501,16 @@ class _Yazici extends StatelessWidget {
 }
 
 class _Mikrofon extends StatelessWidget {
-  const _Mikrofon({required this.dinliyor, required this.etkin, required this.basildi});
+  const _Mikrofon({required this.dinliyor, required this.etkin, required this.basildi, this.kapaliNedeni});
 
   final bool dinliyor, etkin;
   final VoidCallback basildi;
+  final String? kapaliNedeni;
 
   @override
   Widget build(BuildContext context) => IconButton(
     key: const Key('mikrofon'),
-    tooltip: dinliyor ? 'Dinlemeyi bitir' : 'Konuş',
+    tooltip: kapaliNedeni ?? (dinliyor ? 'Dinlemeyi bitir' : 'Konuş'),
     onPressed: etkin ? basildi : null,
     style: IconButton.styleFrom(
       backgroundColor: dinliyor ? const Color(0xFFE53935) : Colors.transparent,
@@ -347,7 +520,6 @@ class _Mikrofon extends StatelessWidget {
   );
 }
 
-/// Yazı varsa ↑ (gönder), cevap akarken ■ (durdur).
 class _GonderDugmesi extends StatelessWidget {
   const _GonderDugmesi({required this.k});
 
@@ -359,8 +531,8 @@ class _GonderDugmesi extends StatelessWidget {
     final dolu = k.metin.text.trim().isNotEmpty;
     return IconButton(
       key: const Key('gonder'),
-      tooltip: bekliyor ? 'Durdur' : 'Gönder',
-      onPressed: bekliyor ? k.durdur : (dolu ? k.gonder : null),
+      tooltip: bekliyor ? 'Durdur' : (k.komutVerebilir ? 'Gönder' : 'Komut verme yetkiniz yok'),
+      onPressed: bekliyor ? k.durdur : (dolu && k.komutVerebilir ? k.gonder : null),
       style: IconButton.styleFrom(
         backgroundColor: (dolu || bekliyor) ? Colors.white : const Color(0xFF4A4A4A),
         foregroundColor: Colors.black,

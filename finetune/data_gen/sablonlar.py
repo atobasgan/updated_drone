@@ -1,25 +1,4 @@
-"""Gorev 4.1: her komut icin temel soyleyis sablonlari.
-
-Bosluklar (parametreler.py doldurur):
-  {metre}  goreli mesafe            -> "metre"
-  {irtifa} mutlak irtifa            -> kalk'ta "irtifa_m", digerlerinde "metre"
-  {derece} {saniye} {mps}           -> ayni adli alan
-  {dakika} -> "saniye" (x60)        {kmsaat} -> "mps" (/3.6)
-  {yon}    8 yonun yonelme hali     (kuzeye, sağa, ileri, geri ...)
-  {dunya}  dunya yonu ad hali       (kuzey, güney, doğu, batı)
-  {taraf}  8 yonun ad hali          (kuzey, sağ, ön, arka ...)  "X tarafına doğru"
-  {sagsol} sağa / sola              {sagsol_ad} sağ / sol
-  {yer}    yer turu yonelme hali    (hastaneye, eczaneye ...)
-  {enlem} {boylam}
-
-KURAL (etiketler elle yazilmis test setleriyle ayni):
-  "X metre yüksel / yukarı çık"        -> yuksel (goreli)
-  "X metreye çık", "irtifayı X'e getir"-> irtifaya_cik (mutlak, yerden)
-  derecesi soylenmeyen donus           -> 90
-  "havada kal", "olduğun yerde bekle"  -> dur (hemen dur, yerinde kal)
-  "dur", "iptal", "acil", "stop" gecen cumle zaten LLM'e gitmez (hizli yolun acil
-  kurali); bu yuzden dur DISINDAKI sablonlarda bu kelimeler yok.
-"""
+"""gorev 4.1: her komut icin temel soyleyis sablonlari"""
 
 SABLONLAR = {
     'kalk': [
@@ -118,11 +97,10 @@ SABLONLAR = {
     ],
 }
 
-# Cok adimli cumleler icin baglaclar: "A {baglac} B". "önce A sonra B" ayrica uretilir.
+# cok adimli cumleler icin baglaclar: "A {baglac} B"
 BAGLACLAR = ['sonra', 've', 'ardından', 'daha sonra', 'ondan sonra', 'arkasından', 'sonrasında']
 
-# Cok adimda ilk fiil cogu zaman ulac olur: "yükselip", "dönüp", "bekleyip".
-# Cumle = ULAC_ILK[komut1] + " " + SABLONLAR[komut2] icinden bir sablon.
+# cok adimda ilk fiil cogu zaman ulac olur: "yükselip", "dönüp", "bekleyip"
 ULAC_ILK = {
     'kalk': ['kalkıp', 'havalanıp', 'kalkış yapıp'],
     'yuksel': ['{metre} metre yükselip', '{metre} metre yukarı çıkıp', '{metre} metre tırmanıp'],

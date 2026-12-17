@@ -29,7 +29,7 @@ def test_ozet_ve_en_yavas():
 
 def test_eksik_damga_sayilmaz():
     s = satir()
-    s['t0'] = s['t1'] = 0          # yazili metin: STT yok
+    s['t0'] = s['t1'] = 0  # yazili metin: stt yok
     oz = ozet([s])
     assert oz['stt']['n'] == 0 and oz['toplam']['n'] == 0 and oz['parser']['n'] == 1
 

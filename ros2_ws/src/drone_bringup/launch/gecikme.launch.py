@@ -1,7 +1,4 @@
-"""Faz 3: latency_monitor (/latency/olcum -> CSV).
-
-    ros2 launch drone_bringup gecikme.launch.py klasor:=~/gecikme
-"""
+"""faz 3: latency_monitor (/latency/olcum -> csv)"""
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration

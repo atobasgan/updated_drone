@@ -1,4 +1,4 @@
-"""Faz 5: yere_git semasi, harita hizli yolu, HaritaLLMIstemcisi (sahte HTTP)."""
+"""faz 5: yere_git semasi, harita hizli yolu, HaritaLLMIstemcisi (sahte http)"""
 import json
 
 import pytest
@@ -44,7 +44,7 @@ def test_harita_hizli_yol(cumle, tur):
 @pytest.mark.parametrize('cumle', ['en yakın hastane nerede', 'en yakın kafeye git', 'hastaneye git',
                                    'en yakın hastaneye git sonra in'])
 def test_harita_hizli_yol_dar_ve_kesin(cumle):
-    assert harita_hizli_yol(normalize(cumle)) is None          # emin degilse LLM'e
+    assert harita_hizli_yol(normalize(cumle)) is None  # emin degilse llm'e
 
 
 def test_cozucu_acil_once_baglac_ve_eski_davranis():
@@ -54,7 +54,7 @@ def test_cozucu_acil_once_baglac_ve_eski_davranis():
     s = c.coz('sonra en yakın eczaneye git')
     assert s.kuyruga_ekle and s.adimlar[0]['tur'] == 'eczane'
     assert c.coz('en yakın hastaneye gitme dur').kaynak == 'acil'
-    eski = KomutCozucu()                                        # Faz 4'e kadarki davranis aynen
+    eski = KomutCozucu()  # faz 4'e kadarki davranis aynen
     for cumle in ['kalk', '20 metre yüksel', 'sağa dön', 'bugün hava nasıl', 'beş saniye bekle']:
         a, b = c.coz(cumle), eski.coz(cumle)
         assert (a.adimlar, a.kaynak, a.kuyruga_ekle) == (b.adimlar, b.kaynak, b.kuyruga_ekle)
@@ -62,8 +62,8 @@ def test_cozucu_acil_once_baglac_ve_eski_davranis():
 
 def test_genis_sema_ve_dogrulama():
     assert len(HARITA_SEMASI['properties']['adimlar']['items']['anyOf']) == \
-        len(KOMUT_SEMASI['properties']['adimlar']['items']['anyOf']) + 1      # orijinal sema degismedi
-    assert '"yere_git"' not in json.dumps(KOMUT_SEMASI)           # ("yakin_yere_git" baska komut)
+        len(KOMUT_SEMASI['properties']['adimlar']['items']['anyOf']) + 1  # orijinal sema degismedi
+    assert '"yere_git"' not in json.dumps(KOMUT_SEMASI)  # ("yakin_yere_git" baska komut)
     assert dogrula_genis({'adimlar': [{'komut': 'kalk'}, {'komut': 'yere_git', 'ad': ' Anıtkabir '}]}) == \
         [{'komut': 'kalk'}, {'komut': 'yere_git', 'ad': 'Anıtkabir'}]
     for bozuk in [{'adimlar': [{'komut': 'yere_git'}]}, {'adimlar': [{'komut': 'yere_git', 'ad': 'x'}]},
@@ -86,7 +86,7 @@ def test_harita_llm_istemcisi():
     assert llm.sistem_prompt == HARITA_SISTEM_PROMPT and llm.sema is HARITA_SEMASI
     assert llm.cevir("anıtkabir'e uç").adimlar == [{'komut': 'yere_git', 'ad': 'Anıtkabir'}]
     assert llm.cevir('a').adimlar == [{'komut': 'in'}]
-    assert not llm.cevir('b').basarili                         # tekrar dongusu yine reddedilir
+    assert not llm.cevir('b').basarili  # tekrar dongusu yine reddedilir
     kisa = HaritaLLMIstemcisi(oturum=o, sistem_prompt=KISA_SISTEM_PROMPT)
-    assert kisa.sistem_prompt == KISA_SISTEM_PROMPT            # fine-tune'lu modelin prompt'u aynen
+    assert kisa.sistem_prompt == KISA_SISTEM_PROMPT  # fine-tune'lu modelin prompt'u aynen
     assert '"yere_git"' in json.dumps(o.istekler[0]['response_format'])

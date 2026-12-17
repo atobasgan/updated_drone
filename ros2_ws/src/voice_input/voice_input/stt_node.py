@@ -1,19 +1,4 @@
-"""stt_node: mikrofon / WAV -> VAD -> STT -> /voice/stt (Gorev 3.3)
-
-Modlar ('mod' parametresi):
-  mikrofon : sounddevice ile 16 kHz akis; Silero VAD konusmayi ayirir
-  dosya    : /voice/dosya'ya (String) WAV yolu gelince dosyanin tamami STT'ye
-             verilir. Kayitli test seti (ses_testi) bunu kullanir.
-  ikisi    : ikisi birden
-Yayin: /voice/stt (VoiceText) -> command_parser. t0 = konusma bitti (VAD;
-dosya modunda dosya alindi), t1 = STT bitti.
-
-    ros2 run voice_input stt_node --ros-args -p mod:=mikrofon
-    ros2 topic echo /voice/stt
-
-Uc thread: ses geri cagirimi -> VAD -> STT. VAD, STT'yi beklemez; boylece
-STT calisirken biten bir sonraki konusmanin t0'i dogru olur.
-"""
+"""stt_node: mikrofon / wav -> vad -> stt -> /voice/stt (gorev 3.3)"""
 import datetime
 import os
 import queue
@@ -31,7 +16,7 @@ from .wav import wav_oku, wav_yaz
 
 
 def cihaz_sec(deger):
-    """'' -> varsayilan, '3' -> 3 numarali cihaz, 'USB' -> adinda USB gecen cihaz."""
+    """'' -> varsayilan, '3' -> 3 numarali cihaz, 'USB' -> adinda usb gecen cihaz"""
     deger = str(deger).strip()
     if not deger:
         return None
@@ -81,7 +66,7 @@ class STTNode(Node):
             )
             self._mikrofonu_ac(cihaz_sec(p('mikrofon_cihazi', '')))
 
-    # ------------------------------------------------------------- mikrofon
+    # mikrofon
     def _mikrofonu_ac(self, cihaz):
         import sounddevice as sd
         self._ses_kuyruk = queue.Queue()
@@ -106,10 +91,10 @@ class STTNode(Node):
                 t0 = self.get_clock().now()
                 self._stt_kuyruk.put(('mikrofon', konusma.ornekler, t0, ''))
             if self._tasma:
-                self.get_logger().warn(f'mikrofon tamponu taştı ({self._tasma} kez); CPU yetişmiyor')
+                self.get_logger().warning(f'mikrofon tamponu taştı ({self._tasma} kez); CPU yetişmiyor')
                 self._tasma = 0
 
-    # ------------------------------------------------------------- dosya
+    # dosya
     def _dosya_cb(self, msg):
         t0 = self.get_clock().now()
         yol = os.path.expanduser(msg.data.strip())
@@ -120,7 +105,7 @@ class STTNode(Node):
             ornekler = np.zeros(0, np.float32)
         self._stt_kuyruk.put(('dosya', ornekler, t0, msg.data))
 
-    # ------------------------------------------------------------- STT
+    # stt
     def _stt_dongusu(self):
         while rclpy.ok():
             kaynak, ornekler, t0, dosya = self._stt_kuyruk.get()
@@ -143,7 +128,7 @@ class STTNode(Node):
                 self._kaydet(ornekler, sonuc.metin)
 
     def _kaydet(self, ornekler, metin):
-        """Faz 4 icin gercek veri: her konusmayi WAV + duyulan metin olarak saklar."""
+        """faz 4 icin gercek veri: her konusmayi wav + duyulan metin olarak saklar"""
         os.makedirs(self.kayit_klasoru, exist_ok=True)
         ad = datetime.datetime.now().strftime('%Y%m%d_%H%M%S_%f')
         wav_yaz(os.path.join(self.kayit_klasoru, ad + '.wav'), ornekler)

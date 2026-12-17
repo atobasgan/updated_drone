@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-# Faz 5: hepsini_baslat.sh'in harita'li hali (tmux). all.launch.py yerine harita.launch.py.
-#   ./scripts/harita_baslat.sh                 # sim + agent + llm + harita.launch.py
-#   FT=1 ./scripts/harita_baslat.sh            # Faz 5 fine-tune'lu model (FT5_MODEL) + kisa prompt
-#   HEADLESS=1 ./scripts/harita_baslat.sh      # Gazebo penceresiz
-#   GOOGLE_MAPS_API_KEY=... HARITA_YAML=.../harita_google.yaml ./scripts/harita_baslat.sh
-# Kapatmak: tmux kill-session -t drone
+# faz 5: hepsini_baslat.sh'in harita'li hali (tmux)
 set -euo pipefail
 source "$(dirname "$0")/ortam.sh"
 OTURUM=drone

@@ -48,3 +48,19 @@ def test_msg_alanlarindan_tersi():
         msg.update(yon='', tur='')
         msg.update(msg_alanlarina(adim))
         assert msg_alanlarindan(msg) == adim
+
+
+def test_hiz_ayarla_mps_msg_hiz_alanina_gider_ve_geri_doner():
+    """DroneCommand.msg'da 'mps' yok, 'hiz' var: parser_node her hiz_ayarla'da AttributeError vermesin"""
+    from command_parser.schema import msg_alanlarina, msg_alanlarindan
+    alanlar = msg_alanlarina({'komut': 'hiz_ayarla', 'mps': 3.0})
+    assert alanlar == {'komut': 'hiz_ayarla', 'hiz': 3.0}
+    assert msg_alanlarindan({'komut': 'hiz_ayarla', 'hiz': 3.0, 'metre': 0.0}) == {'komut': 'hiz_ayarla', 'mps': 3.0}
+    try:
+        from drone_interfaces.msg import DroneCommand
+    except ImportError:
+        return
+    m = DroneCommand()
+    for ad, deger in alanlar.items():
+        setattr(m, ad, deger)
+    assert m.hiz == 3.0

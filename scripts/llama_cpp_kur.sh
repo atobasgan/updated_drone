@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gorev 2.3: llama.cpp'yi derle (GPU varsa CUDA ile).
+# gorev 2.3: llama.cpp'yi derle (gpu varsa cuda ile)
 set -euo pipefail
 source "$(dirname "$0")/ortam.sh"
 sudo apt install -y build-essential cmake git libcurl4-openssl-dev

@@ -1,14 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-drone_bringup.launch.py
-=======================
-Görev 1.6: Tüm sistemi tek hamlede başlatan ROS 2 Launch Dosyası.
-
-İçerik:
-1. MicroXRCEAgent köprüsünü başlatma opsiyonu (start_agent argümanı).
-2. mission_executor (Görev Yürütücü ve Güvenlik Düğümü).
-"""
+"""görev 1.6: tüm sistemi tek seferde başlatan launch"""
 
 import os
 from launch import LaunchDescription
@@ -19,7 +11,6 @@ from launch_ros.actions import Node
 
 
 def generate_launch_description():
-    # Argümanlar
     start_agent_arg = DeclareLaunchArgument(
         'start_agent',
         default_value='false',
@@ -28,7 +19,7 @@ def generate_launch_description():
 
     start_agent = LaunchConfiguration('start_agent')
 
-    # 1. MicroXRCEAgent Süreci
+    # 1. MicroXRCEAgent süreci
     home_dir = os.path.expanduser('~')
     agent_bin = os.path.join(home_dir, '.local', 'bin', 'MicroXRCEAgent')
     local_lib = os.path.join(home_dir, '.local', 'lib')
@@ -41,7 +32,7 @@ def generate_launch_description():
         output='screen'
     )
 
-    # 2. Mission Executor Düğümü
+    # 2. mission executor düğümü
     executor_node = Node(
         package='mission_executor',
         executable='executor',

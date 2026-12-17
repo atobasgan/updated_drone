@@ -1,4 +1,4 @@
-"""Faz 5 (Gorev 5.4) veri uretimi: yonelme eki, genis kontrol, bolum ayrikligi, Faz 4 verisi korunuyor mu."""
+"""faz 5 (gorev 5.4) veri uretimi: yonelme eki, genis kontrol, bolum ayrikligi"""
 import json
 
 import pytest

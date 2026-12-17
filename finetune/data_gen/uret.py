@@ -25,18 +25,16 @@ from .doldur import bosluklar, doldur
 from .kontrol import sorun
 
 BOLUMLER = ('train', 'val', 'test')
-COK_ADIMA_GIRMEYEN = {'dur'}          # "dur" zaten acil yoldan gider
-# Gorev 4.6 ikinci tur: "kalkıp 60 saniye bekle" -> kalk irtifa 60 hatasi icin bu komutlar
-# cok adimli cumlenin ILK adimi olarak daha sik secilir (sayisiz ilk adim + sayili ikinci adim).
+COK_ADIMA_GIRMEYEN = {'dur'}  # "dur" zaten acil yoldan gider
+# kalkip gibi sayisiz ilk adimlar daha sik secilsin (gorev 4.6)
 ILK_ADIM_KOMUTLARI = ('kalk', 'don', 'in', 'eve_don')
-# Kullanimda nadir ama parametresi cok (uzun koordinat) komutun payi dusuk tutulur.
+# kullanimda nadir ama parametresi cok (uzun koordinat) komutun payi dusuk tutulur
 KOMUT_AGIRLIK = {'git_koordinat': 0.4}
 
 
-# ------------------------------------------------------------------ 1. sablonlari bol
+# 1. sablonlari bol
 def sablonlari_bol(rng, val_orani=0.1, test_orani=0.1, ek=True):
-    """{bolum: [(kaynak, komut, sablon, sablon_id), ...]}. Her komuttan her bolume en az 1.
-    ek=True: ek_sablonlar.py (ikinci tur) karistirmaya girmeden yalniz train'e eklenir."""
+    """{bolum: [(kaynak, komut, sablon, sablon_id), ...]}"""
     bolum = defaultdict(list)
     for kaynak, sozluk in (('sablon', sablonlar.SABLONLAR), ('cesitleme', cesitleme.CESITLEME)):
         for komut, liste in sozluk.items():
@@ -53,16 +51,16 @@ def sablonlari_bol(rng, val_orani=0.1, test_orani=0.1, ek=True):
     return bolum
 
 
-# ------------------------------------------------------------------ 2. tek adim
+# 2. tek adim
 def tek_adimlar(rng, girdiler, komut_basina):
-    """Her komuttan yaklasik komut_basina ornek. Parametresiz sablon az tekrar eder."""
+    """her komuttan yaklasik komut_basina ornek"""
     komut_sablonlari = defaultdict(list)
     for g in girdiler:
         komut_sablonlari[g[1]].append(g)
     ornekler = []
     for komut, liste in komut_sablonlari.items():
         hedef = int(komut_basina * KOMUT_AGIRLIK.get(komut, 1.0))
-        tekrar = max(1, -(-hedef // len(liste)))                   # yukari yuvarlanmis bolum
+        tekrar = max(1, -(-hedef // len(liste)))  # yukari yuvarlanmis bolum
         for kaynak, _, sablon, sid in liste:
             # parametresiz sablon ("eve dön") ancak dolgu sozuyle cesitlenebilir
             n = tekrar if bosluklar(sablon) else min(tekrar, 6)
@@ -74,7 +72,7 @@ def tek_adimlar(rng, girdiler, komut_basina):
     return ornekler
 
 
-# ------------------------------------------------------------------ 3. cok adim
+# 3. cok adim
 def _parca(rng, girdiler, komut=None):
     adaylar = [g for g in girdiler if g[1] not in COK_ADIMA_GIRMEYEN and (komut is None or g[1] == komut)]
     kaynak, k, sablon, sid = rng.choice(adaylar)
@@ -83,13 +81,13 @@ def _parca(rng, girdiler, komut=None):
 
 
 def cok_adimlar(rng, girdiler, adet, ilk_adim_orani=0.0):
-    """"önce A sonra B", "A ve B", "A ardından B sonra C", "A-ıp B" (ulac)."""
+    """"önce A sonra B", "A ve B", "A ardından B sonra C", "A-ıp B" (ulac)"""
     ornekler = []
     for _ in range(adet):
         n = 3 if rng.random() < 0.25 else 2
         ilk = None
-        if ilk_adim_orani and rng.random() < ilk_adim_orani:       # oran 0 iken rng'ye dokunma:
-            ilk = rng.choice(ILK_ADIM_KOMUTLARI)                   # test/val birebir ayni kalmali
+        if ilk_adim_orani and rng.random() < ilk_adim_orani:  # oran 0 iken rng'ye dokunma
+            ilk = rng.choice(ILK_ADIM_KOMUTLARI)  # test/val birebir ayni kalmali
         parcalar = [_parca(rng, girdiler, ilk)] + [_parca(rng, girdiler) for _ in range(n - 1)]
         cumleler = [c for c, _, _ in parcalar]
         adimlar = [a for _, a, _ in parcalar]
@@ -109,9 +107,9 @@ def cok_adimlar(rng, girdiler, adet, ilk_adim_orani=0.0):
     return ornekler
 
 
-# ------------------------------------------------------------------ 4. negatifler
+# 4. negatifler
 def negatif_bolumleri(rng, ek=True):
-    """Negatif cumleler de cumle bazinda bolunur (ayni cumle iki tarafa dusmesin)."""
+    """negatif cumleler de cumle bazinda bolunur (ayni cumle iki tarafa dusmesin)"""
     hepsi = negatifler.hepsi()
     rng.shuffle(hepsi)
     n = len(hepsi)
@@ -125,7 +123,7 @@ def negatif_ornekler(rng, cumleler, adet):
     ornekler = []
     for i in range(adet):
         cumle, grup = cumleler[i % len(cumleler)]
-        if i >= len(cumleler):               # tekrar ederken dolgu ya da STT bicimiyle cesitle
+        if i >= len(cumleler):  # tekrar ederken dolgu ya da stt bicimiyle cesitle
             cumle = cesitleme.dolgu_ekle(rng, cumle) if rng.random() < 0.7 else \
                 stt_gurultusu.gurultu_ekle(rng, cumle)[0]
         ornekler.append({'cumle': cumle, 'adimlar': [{'komut': 'bilinmiyor'}],
@@ -133,7 +131,7 @@ def negatif_ornekler(rng, cumleler, adet):
     return ornekler
 
 
-# ------------------------------------------------------------------ 5. STT gurultusu
+# 5. stt gurultusu
 def gurultulu_kopyalar(rng, ornekler, oran):
     kopyalar = []
     for o in ornekler:
@@ -145,10 +143,9 @@ def gurultulu_kopyalar(rng, ornekler, oran):
     return kopyalar
 
 
-# ------------------------------------------------------------------ 6. temizle
+# 6. temizle
 def temizle(ornekler, yasakli, onceki_bolumler, sayac):
-    """normalize + kontrol + tekrar temizligi.
-    yasakli: elle yazilmis test cumleleri; onceki_bolumler: test/val'de gecen cumleler."""
+    """normalize + kontrol + tekrar temizligi"""
     gorulen, temiz = set(), []
     for o in ornekler:
         norm = normalize(o['cumle'])
@@ -167,7 +164,7 @@ def temizle(ornekler, yasakli, onceki_bolumler, sayac):
     return temiz
 
 
-# ------------------------------------------------------------------ 7. yaz
+# 7. yaz
 def satir(o):
     return sohbet_ornegi(o['norm'], o['adimlar'], ham=o['cumle'], kaynak=o['kaynak'],
                          sablon=o['sablon'], gurultu=o.get('gurultu', ''),
@@ -229,8 +226,8 @@ def main(argv=None):
     atilan = Counter()
     bolumler = {}
     gorulen = set()
-    for ad in ('test', 'val', 'train'):     # test once: ayni cumle train'de cikarsa train'den atilir
-        olcek = 1.0 if ad == 'train' else 0.25        # val/test daha kucuk (~%10'ar)
+    for ad in ('test', 'val', 'train'):  # test once: ayni cumle train'de cikarsa train'den atilir
+        olcek = 1.0 if ad == 'train' else 0.25  # val/test daha kucuk (~%10'ar)
         tek = tek_adimlar(rng, sablon_bolumleri[ad], max(4, int(args.komut_basina * olcek)))
         n_cok = int(len(tek) * args.cok_adim_orani / (1 - args.cok_adim_orani))
         cok = cok_adimlar(rng, sablon_bolumleri[ad], n_cok, ilk_adim_orani if ad == 'train' else 0.0)

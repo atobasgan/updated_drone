@@ -1,9 +1,4 @@
-"""Gorev 4.3: negatif ornekler -> {"adimlar":[{"komut":"bilinmiyor"}]}.
-
-Bunlar olmazsa model her cumleye bir komut uydurur. Faz 2 baseline'inda 0.6B
-"saat kaç" cumlesine "60 saniye bekle" uretti (yanlis kabul %14).
-Gruplar ayri tutulur ki dagilim raporunda hangisinin eksik oldugu gorulsun.
-"""
+"""gorev 4.3: negatif ornekler -> {"adimlar":[{"komut":"bilinmiyor"}]}"""
 
 NEGATIFLER = {
     # gundelik konusma, soru, sohbet
@@ -51,7 +46,7 @@ NEGATIFLER = {
         'yukarıya', 'aşağıya', 'irtifa artır', 'irtifayı azalt', 'yükseklik ayarla', 'hızını değiştir',
         'şu binaya git', 'ağacın yanına git', 'koordinatlara git', 'en yakına git',
     ],
-    # yarim kalan cumleler ve STT'nin uydurmalari
+    # yarim kalan cumleler ve stt'nin uydurmalari
     'yarim': [
         'şey', 'şey yani ee', 'ee', 'hmm', 'yani', 'şimdi', 'tamam şimdi', 'önce', 'sonra',
         've', 'kuzeye', 'elli metre', 'metre', 'iki yüz', 'sağa doğru', 'en yakın',

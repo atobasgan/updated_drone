@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-places_node.py: /map/find_nearest servisi (drone_interfaces/srv/FindNearest).
-Elle sorgu / test / başka düğümler için: verilen noktaya göre türle (en yakın) ya da adla arar.
-
-  ros2 service call /map/find_nearest drone_interfaces/srv/FindNearest \
-      "{tur: 'hastane', enlem: 39.9120, boylam: 32.8080, yaricap_m: 0}"
-"""
+"""places_node.py: /map/find_nearest servisi (drone_interfaces/srv/FindNearest)"""
 
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -19,7 +13,7 @@ from map_tools.yer import HaritaHatasi
 
 
 def sorgula(saglayici, tur: str, ad: str, enlem: float, boylam: float, yaricap_m: float):
-    """(Yer | None, hata_metni) döner."""
+    """(yer | None, hata_metni) döner"""
     try:
         if tur:
             yer = saglayici.en_yakin(tur, enlem, boylam, yaricap_m)
@@ -64,7 +58,7 @@ def main(args=None):
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     except Exception:
-        if rclpy.ok():   # Ctrl+C sonrası bağlam kapanınca gelen hata normaldir
+        if rclpy.ok():  # ctrl+c sonrası bağlam kapanınca gelen hata normaldir
             raise
     finally:
         node.destroy_node()

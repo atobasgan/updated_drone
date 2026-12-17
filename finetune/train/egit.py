@@ -31,9 +31,7 @@ def model_yukle(taban, r, alpha, cihaz, bellek_tasarrufu=True):
     tip = torch.bfloat16 if cihaz == 'cuda' else torch.float32
     model = AutoModelForCausalLM.from_pretrained(taban, dtype=tip).to(cihaz)
     if bellek_tasarrufu:
-        # Gradient checkpointing: katman ara degerleri saklanmaz, geri yayilimda yeniden hesaplanir.
-        # Bellek ~5 kat azalir, egitim ~%30 yavaslar. Kapali iken 16 GB RAM'de uzun yiginlar
-        # surecin isletim sistemince oldurulmesine (OOM) yol acti.
+        # gradient checkpointing: katman ara degerleri saklanmaz, geri yayilimda yeniden hesaplanir
         model.config.use_cache = False
         model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={'use_reentrant': False})
         model.enable_input_require_grads()
@@ -44,12 +42,8 @@ def model_yukle(taban, r, alpha, cihaz, bellek_tasarrufu=True):
 
 
 def cevap_kaybi(model, g):
-    """Kayip YALNIZ cevap tokenlerinde; sozcuk katmani (lm_head, 152 bin sozcuk) da yalniz orada calisir.
-
-    model(**g).loss ile ayni sayiyi verir, ama her konum icin 152 binlik cikti hesaplamaz:
-    kucuk modelde bu katman hesabin buyuk kismidir. Konum t, t+1'deki tokeni tahmin eder.
-    """
-    taban = model.get_base_model()            # LoRA katmanlari taban.model'in icinde
+    """kayip sadece cevap tokenlerinde hesaplanir"""
+    taban = model.get_base_model()  # LoRA katmanlari taban.model'in icinde
     gizli = taban.model(input_ids=g['input_ids'], attention_mask=g['attention_mask']).last_hidden_state
     hedef = g['labels'][:, 1:]
     secili = hedef != -100

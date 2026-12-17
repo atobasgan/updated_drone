@@ -9,14 +9,12 @@ import 'sahteler.dart';
 
 const _adres = 'ws://192.168.1.5:8765/telsiz?token=T';
 
-/// Bekleyen mikro görevleri boşalt (bağlantı -> hos_geldin -> gönderim zinciri).
 Future<void> bosalt() async {
   for (var i = 0; i < 10; i++) {
     await Future<void>.delayed(Duration.zero);
   }
 }
 
-/// Servisi kur, sahte köprüye "hos_geldin" dedir.
 Future<(TelsizSohbetServisi, SahteBaglanti)> kur({String adres = _adres}) async {
   final b = SahteBaglanti();
   return (TelsizSohbetServisi(() => adres, baglanti: b), b);
@@ -61,7 +59,7 @@ void main() {
     final ikinci = <SohbetOlayi>[];
     final f2 = Completer<void>();
     s.gonder(id: 'b', mesaj: 'kuzeye 80 metre git', kaynak: 'ses').listen(ikinci.add, onDone: f2.complete);
-    await bosalt(); // zaten bağlı: hemen gönderir
+    await bosalt();
     final id = b.giden.last['id'];
     b.gelsin({'tip': 'komut', 'id': id, 'aciklama': 'kuzeye 80 m git'});
     b.gelsin({'tip': 'geri_bildirim', 'id': id, 'durum': 'reddedildi', 'mesaj': 'Tek adımda maksimum 50 m'});
@@ -90,7 +88,7 @@ void main() {
 
   test('ses yazıya çevrilir: yalnizca_stt, 20 ms parçalar, komut çalışmaz', () async {
     final (s, b) = await kur();
-    final pcm = Uint8List(16000 * 2); // 1 sn
+    final pcm = Uint8List(16000 * 2);
     final sonuc = s.sesiYaziyaCevir(pcm);
     await bosalt();
     b.gelsin({'tip': 'hos_geldin', 'rol': 'operator'});
@@ -124,9 +122,9 @@ void main() {
     b.gelsin({'tip': 'geri_bildirim', 'acil': true, 'durum': 'acil_dur', 'mesaj': 'Drone sabitlendi.'});
     await basarili;
 
-    final basarisiz = s.acilDur();
+    final basarisiz = expectLater(s.acilDur(), throwsA(isA<StateError>()));
     await bosalt();
     b.gelsin({'tip': 'geri_bildirim', 'acil': true, 'durum': 'hata', 'mesaj': 'onay gelmedi'});
-    await expectLater(basarisiz, throwsA(isA<StateError>()));
+    await basarisiz;
   });
 }

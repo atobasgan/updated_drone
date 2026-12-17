@@ -1,45 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-"""
-executor_node.py: Görev Yürütücü Düğüm (Mission Executor Node).
---------------------------------------------------------------
-/drone/command konusundan gelen sıralı komut listesini (CommandList) dinler,
-güvenlikten geçirir, kuyruğa alır ve PX4 Offboard arayüzü üzerinden sırayla yürütür.
-
-Temel Görevler:
-1. 20 Hz Setpoint Döngüsü: PX4 offboard failsafe'i tetiklenmesin diye kesintisiz yayın.
-2. Güvenlik: Her liste baştan sona simüle edilerek (safety.liste_kontrol_et), her adım
-   başlarken de güncel duruma göre (safety.kontrol_et) yeniden kontrol edilir.
-   Hedef pozu YALNIZCA safety.hedef_hesapla üretir: doğrulanan hedef = uçulan hedef.
-3. Durum makinesi: BEKLEMEDE, KALKIYOR, HAVADA, YURUTULUYOR, INIYOR, EVE_DONUYOR.
-4. Geri Bildirim (/drone/feedback).
-
-Bu sürümde düzeltilenler:
-- ARM yalnızca 'kalk' sırasında yapılır. (Eskiden yerdeyken "10 m ileri git" denince
-  YURUTULUYOR döngüsü motorları arm edip drone'u yer seviyesinde sürüklüyordu.)
-- 'eve_don' kendi durumundadır (EVE_DONUYOR); döngü onu OFFBOARD'a geri ÇEKMEZ.
-  (Eskiden YURUTULUYOR'daydı ve döngü her saniye OFFBOARD istediği için RTL iptal oluyordu.)
-- in / eve_don komutu PX4 moda geçene kadar 1 sn arayla yeniden gönderilir; 5 denemede
-  geçmezse görev iptal edilir, drone olduğu yerde asılı kalır (komut kaybolursa sonsuza
-  kadar "INIYOR" beklenmez).
-- PX4 telemetrisi bayatlarsa (>0.5 sn) aktif görev iptal edilir, yeni komut kabul edilmez.
-- Göreli komutlar (yüksel, ileri git, dön) havada asılıyken son HEDEFE göre hesaplanır;
-  anlık konumdaki küçük sapmalar komuttan komuta birikmez.
-- Kuyruğa eklenen komutlar, kuyruğun BİTİŞ durumuna göre doğrulanır.
-- Zaman ölçümü ROS saati ile yapılır (simülasyon zamanıyla uyumlu).
-"""
+"""görev yürütücü düğüm"""
 
 import math
 import os
-from collections import deque
 from typing import Optional, Tuple
 
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
+from std_msgs.msg import String
+
 from drone_interfaces.msg import CommandList, DroneCommand, Feedback
+from mission_executor.istek import IptalDefteri, KomutKuyrugu
 
 from mission_executor.px4_interface import (
     NAV_AUTO_LAND, NAV_AUTO_PRECLAND, NAV_AUTO_RTL, NAV_DESCEND, PX4Interface,
@@ -51,7 +26,7 @@ from mission_executor.yer_rehberi import yerleri_yukle
 
 
 def _varsayilan_yer_dosyasi() -> str:
-    """Kurulu paketteki config/yerler.json (colcon install/share/mission_executor/config)."""
+    """kurulu paketteki config/yerler.json (colcon install/share/mission_executor/config)"""
     try:
         from ament_index_python.packages import get_package_share_directory
         return os.path.join(get_package_share_directory('mission_executor'), 'config', 'yerler.json')
@@ -68,7 +43,7 @@ EVE_DONUYOR = "EVE_DONUYOR"
 # in / eve_don sırasında PX4'ün olması beklenen navigasyon durumları
 BEKLENEN_MODLAR = {
     INIYOR: {NAV_AUTO_LAND, NAV_AUTO_PRECLAND, NAV_DESCEND},
-    EVE_DONUYOR: {NAV_AUTO_RTL, NAV_AUTO_LAND},     # RTL sonunda LAND'e geçebilir
+    EVE_DONUYOR: {NAV_AUTO_RTL, NAV_AUTO_LAND},  # rtl sonunda land'e geçebilir
 }
 
 
@@ -80,13 +55,15 @@ class MissionExecutorNode(Node):
         self.dt = 1.0 / float(p('frekans_hz', 20.0).value)
         self.VARIS_MESAFE_ESIGI = float(p('varis_esigi_m', 0.5).value)
         self.VARIS_HIZ_ESIGI = float(p('varis_hiz_esigi_mps', 0.3).value)
-        self.YAW_ESIGI = float(p('yaw_esigi_rad', 0.17).value)          # ~10°
+        self.YAW_ESIGI = float(p('yaw_esigi_rad', 0.17).value)  # ~10°
         self.BEKLEME_HOLD_SURESI = float(p('varis_bekleme_s', 0.3).value)
-        self.MOD_ISTEK_ARALIGI = 1.0          # arm / mod komutu yeniden deneme aralığı (sn)
+        self.MOD_ISTEK_ARALIGI = 1.0  # arm / mod komutu yeniden deneme aralığı (sn)
         self.MOD_MAX_DENEME = int(p('mod_max_deneme', 5).value)
-        self.OFFBOARD_TOLERANS_S = 2.0        # offboard istendikten sonra geçiş için süre
+        self.OFFBOARD_TOLERANS_S = 2.0  # offboard istendikten sonra geçiş için süre
+        # kalkış: PX4 bu sürede arm + offboard'a geçmezse (ön uçuş kontrolü vb.) kalkış iptal edilir
+        self.KALKIS_ZAMAN_ASIMI_S = float(p('kalkis_zaman_asimi_s', 10.0).value)
 
-        # 0. Çevrimdışı yer rehberi (yakin_yere_git adayları). Hatalı dosya düğümü açmaz.
+        # 0. çevrimdışı yer rehberi (yakin_yere_git adayları)
         yer_dosyasi = str(p('yer_dosyasi', _varsayilan_yer_dosyasi()).value)
         if yer_dosyasi and os.path.isfile(yer_dosyasi):
             self.yerler = tuple(yerleri_yukle(yer_dosyasi))
@@ -96,48 +73,57 @@ class MissionExecutorNode(Node):
             self.get_logger().warning(
                 f"Yer rehberi bulunamadı ('{yer_dosyasi}'); 'yakin_yere_git' komutları reddedilecek.")
 
-        # 1. PX4 Arayüzü
+        # 1. PX4 arayüzü
         self.px4 = PX4Interface(
-            self, telemetri_zaman_asimi_s=float(p('telemetri_zaman_asimi_s', 0.5).value))
+            self, telemetri_zaman_asimi_s=float(p('telemetri_zaman_asimi_s', 1.5).value))
+        # telemetri bu kadar sn KESİNTİSİZ bayat kalırsa görev iptal edilir; daha kısa gecikmelerde
+        # (uxrce-dds hattı anlık tıkanınca) drone yerinde bekletilir, görev kuyruğu korunur
+        self.telemetri_iptal_s = float(p('telemetri_iptal_s', 2.0).value)
 
-        # 2. Kuyruk ve durum
-        self.komut_kuyrugu: deque = deque()
+        # 2. kuyruk ve durum
+        self.komut_kuyrugu = KomutKuyrugu()  # adımlar, geldikleri isteğin kimliğiyle
+        self.aktif_istek_id = ''  # yürütülen adımın isteği (geri bildirimler bu kimlikle gider)
+        self._iptaller = IptalDefteri()  # telsiz köprüsünün vazgeçtiği istekler
         self.aktif: Optional[Tuple[DroneCommand, Hedef]] = None
         self.durum = BEKLEMEDE
-        self.son_hedef: Optional[Poz] = None      # havada asılıyken göreli komutların bazı
+        self.son_hedef: Optional[Poz] = None  # havada asılıyken göreli komutların bazı
         self.bekle_bitis: Optional[float] = None
         self.hedefe_varis_ani: Optional[float] = None
-        self._son_istek = 0.0                     # son arm / mod komutunun zamanı
-        self._mod_deneme = 0                      # in / eve_don yeniden deneme sayısı
-        self._mod_onaylandi = False               # PX4 beklenen moda geçti mi?
+        self._son_istek = 0.0  # son arm / mod komutunun zamanı
+        self._mod_deneme = 0  # in / eve_don yeniden deneme sayısı
+        self._mod_onaylandi = False  # PX4 beklenen moda geçti mi?
         self._offboard_istek_ani: Optional[float] = None
-        self._setpoint_hazir = False              # ilk geçerli konum alınıp hedef kuruldu mu?
-        self._telemetri_kayip = False
+        self._kalkis_bas: Optional[float] = None  # kalk adımının başladığı an
+        self._kalkis_kontrolde = False  # kalkışta PX4 bir kez armed + offboard görüldü mü?
+        self._setpoint_hazir = False  # ilk geçerli konum alınıp hedef kuruldu mu?
+        self._telemetri_kayip = False  # True: uzun kopukluk, görev iptal edildi
+        self._telemetri_kayip_bas: Optional[float] = None  # bayatlığın başladığı an (kısa gecikme dahil)
 
-        # 3. Dinamik Hız Yönetimi
+        # 3. dinamik hız yönetimi
         self.varsayilan_hiz: float = 5.0
         self.gecici_hiz_aktif: bool = False
 
-        # 4. ROS arayüzleri
+        # 4. ros arayüzleri
         self.sub_command = self.create_subscription(
             CommandList, '/drone/command', self._komut_listesi_cb, 10)
         self.pub_feedback = self.create_publisher(Feedback, '/drone/feedback', 10)
+        # telsiz köprüsü kimliğiyle vazgeçtiği istek ('' = parser düzeyinde genel iptal; burada yok sayılır)
+        self.sub_iptal = self.create_subscription(String, '/voice/iptal', self._istek_iptal_cb, 10)
         self.timer = self.create_timer(self.dt, self._dongu)
 
         self.get_logger().info(
             f"MissionExecutorNode {1.0 / self.dt:g} Hz döngü ile başlatıldı. Komutlar bekleniyor...")
         self._feedback_yayinla(BEKLEMEDE, "Dron hazır, görev komutları bekleniyor.")
 
-    # ======================================================================
-    # YARDIMCILAR
-    # ======================================================================
+    # yardimcilar
     def _simdi(self) -> float:
         return self.get_clock().now().nanoseconds / 1e9
 
-    def _feedback_yayinla(self, durum: str, mesaj: str):
+    def _feedback_yayinla(self, durum: str, mesaj: str, istek_id: Optional[str] = None):
         fb = Feedback()
         fb.durum = durum
         fb.mesaj = mesaj
+        fb.istek_id = self.aktif_istek_id if istek_id is None else istek_id
         self.pub_feedback.publish(fb)
 
     def _hedefe_git(self, poz: Poz):
@@ -145,7 +131,7 @@ class MissionExecutorNode(Node):
         self.son_hedef = poz
 
     def _baz_poz(self) -> Poz:
-        """Yeni komutun göreli hesaplanacağı poz: havada asılıyken son hedef, değilse anlık konum."""
+        """yeni komutun göreli hesaplanacağı poz: havada asılıyken son hedef, değilse anlık konum"""
         if (self.son_hedef is not None and self.durum in (HAVADA, YURUTULUYOR)
                 and self.px4.offboardda and self.px4.havada):
             return self.son_hedef
@@ -165,10 +151,11 @@ class MissionExecutorNode(Node):
         self.px4.offboard_moduna_gec()
         self._offboard_istek_ani = self._simdi()
 
-    def _yerinde_kal(self):
-        """Hedefi anlık konuma eşitle (fren) ve havadaysa OFFBOARD'da tut (LAND/RTL'i keser)."""
+    def _yerinde_kal(self, kontrolu_al: bool = True):
+        """hedefi anlık konuma eşitle (fren) ve havadaysa offboard'da tut (LAND/RTL'i keser).
+        kontrolu_al=False: pilot/failsafe devraldı, offboard zorla geri istenmez"""
         self._hedefe_git(self.px4.poz())
-        if self.px4.havada and not self.px4.offboardda:
+        if kontrolu_al and self.px4.havada and not self.px4.offboardda:
             self._offboard_iste()
 
     def _hizi_sifirla(self):
@@ -176,73 +163,85 @@ class MissionExecutorNode(Node):
             self.px4.hiz_ayarla(self.varsayilan_hiz)
             self.gecici_hiz_aktif = False
 
-    def _iptal(self):
-        """Kuyruğu ve aktif komutu bırak; havadaysa olduğun yerde asılı kal."""
+    def _iptal(self, kontrolu_al: bool = True):
+        """kuyruğu ve aktif komutu bırak; havadaysa olduğun yerde asılı kal
+        (kontrolu_al=False: pilot/failsafe devraldıysa offboard'a zorla dönülmez)"""
         self.komut_kuyrugu.clear()
         self.aktif = None
+        self.aktif_istek_id = ''
         self.bekle_bitis = None
         self.hedefe_varis_ani = None
         self._hizi_sifirla()
         if self.px4.havada:
-            self._yerinde_kal()
+            self._yerinde_kal(kontrolu_al)
             self.durum = HAVADA
         else:
-            # Kalkış henüz yerden kesilmeden iptal edildiyse motorları durdur.
+            # kalkış henüz yerden kesilmeden iptal edildiyse motorları durdur
             if self.px4.armed and self.px4.yerde:
                 self.px4.disarm()
             self._hedefe_git(self.px4.poz())
             self.durum = BEKLEMEDE
 
-    # ======================================================================
-    # KOMUT ALMA
-    # ======================================================================
+    # komut alma
     def _komut_listesi_cb(self, msg: CommandList):
-        """/drone/command konusundan gelen yeni komut listesi callback'i."""
+        """/drone/command konusundan gelen yeni komut listesi callback'i"""
         self.get_logger().info(
             f"Yeni komut listesi: {len(msg.adimlar)} adım, kuyruğa ekle: {msg.kuyruga_ekle} "
             f"| '{msg.metin}' [{msg.kaynak or '?'}{'/' + msg.ses_kaynagi if msg.ses_kaynagi else ''}]")
         if not msg.adimlar:
             return
+        istek_id = msg.istek_id
 
-        # 1. HIZLI BYPASS: 'dur' her şeyin önüne geçer — telemetri bayat olsa BİLE.
-        # (Eskiden önce telemetri kontrol ediliyordu: telemetri kopunca 'dur' REDDEDİLİYOR,
-        # telefon "ACİL DUR BAŞARISIZ" gösteriyordu.)
+        # 1. hızlı bypass: 'dur' her şeyin önüne geçer - telemetri bayat olsa bile
         if any(a.komut.lower().strip() == 'dur' for a in msg.adimlar):
             self.get_logger().warning("🛑 ACİL DURDURMA ALINDI! Kuyruk iptal ediliyor, havada asılı kalınıyor.")
             if self.px4.hazir:
                 self._iptal()
-                self._feedback_yayinla("ACIL_DURDURULDU", "Acil durdurma tetiklendi. Drone sabitlendi.")
+                self._feedback_yayinla("ACIL_DURDURULDU", "Acil durdurma tetiklendi. Drone sabitlendi.", istek_id)
             else:
-                # Konum bilinmiyor: hedefi bayat konuma çekme; yalnızca görevi bırak.
-                # PX4 son hedef setpoint'inde kalır (setpoint akışı döngüde sürer).
+                # konum bilinmiyor: hedefi bayat konuma çekme; yalnızca görevi bırak. Durum ve hedef de
+                # sıfırlanır: telemetri dönünce kalkış/iniş denetimi kaldığı yerden sürüp (ARM/OFFBOARD
+                # yeniden göndererek) iptal edilmiş hedefe uçmasın
                 self.komut_kuyrugu.clear()
                 self.aktif = None
+                self.aktif_istek_id = ''
                 self.bekle_bitis = None
+                self.hedefe_varis_ani = None
+                self._kalkis_bas = None
                 self._hizi_sifirla()
+                self.px4.hedef_x, self.px4.hedef_y, self.px4.hedef_z = (
+                    self.px4.setpoint_x, self.px4.setpoint_y, self.px4.setpoint_z)
+                self.durum = HAVADA if self.px4.havada else BEKLEMEDE
                 self._feedback_yayinla(
-                    "ACIL_DURDURULDU", "Görev kuyruğu temizlendi (PX4 telemetrisi yok: son hedefte kalınıyor).")
+                    "ACIL_DURDURULDU", "Görev kuyruğu temizlendi (PX4 telemetrisi yok: son hedefte kalınıyor).",
+                    istek_id)
             return
 
-        # 2. PX4 verisi yoksa / bayatsa başka hiçbir komut kabul edilmez.
+        # 1b. telefonun vazgeçtiği isteğin geç gelen sonucu yürütülmez
+        if istek_id in self._iptaller:
+            self.get_logger().warning(f"⏭️ İstek [{istek_id}] iptal edilmişti; komut listesi yok sayıldı.")
+            self._feedback_yayinla("BILGI", "İptal edilmiş isteğin komutu yürütülmedi.", istek_id)
+            return
+
+        # 2. PX4 verisi yoksa / bayatsa başka hiçbir komut kabul edilmez
         if not self.px4.hazir:
             sebep = ("PX4 konum verisi yok ya da bayat "
                      f"(son veri {self.px4.telemetri_yasi_s:.1f} sn önce); komut uygulanamaz")
             self.get_logger().error(f"❌ {sebep}")
-            self._feedback_yayinla("REDDEDILDI", sebep)
+            self._feedback_yayinla("REDDEDILDI", sebep, istek_id)
             return
 
-        # 3. GÜVENLİK: listeyi baştan sona simüle ederek kontrol et.
-        # Kalkış sürerken gelen komut kalkışı iptal etmez, arkasına eklenir.
+        # 3. güvenlik: listeyi baştan sona simüle ederek kontrol et
         ekle = msg.kuyruga_ekle or self.durum == KALKIYOR
         if ekle and (self.aktif or self.komut_kuyrugu):
-            # Kuyruğun BİTİŞ durumundan başla: önce aktif komut, sonra bekleyenler.
+            # kuyruğun bitiş durumundan başla: önce aktif komut, sonra bekleyenler
             durum = self._arac_durumu()
             if self.aktif is not None:
                 durum = DroneSafetyValidator.sonraki_durum(durum, self.aktif[1])
             kontrol_listesi = list(self.komut_kuyrugu) + list(msg.adimlar)
             atla = len(self.komut_kuyrugu)
         else:
-            # Mevcut görev iptal edilecek: yeni liste anlık konumdan başlar.
+            # mevcut görev iptal edilecek: yeni liste anlık konumdan başlar
             durum = self._arac_durumu(self.px4.poz() if self.aktif else None)
             kontrol_listesi = list(msg.adimlar)
             atla = 0
@@ -255,37 +254,66 @@ class MissionExecutorNode(Node):
             else:
                 sebep = str(e)
             self.get_logger().error(f"❌ Güvenlik İhlali: {sebep}")
-            self._feedback_yayinla("REDDEDILDI", sebep)
+            self._feedback_yayinla("REDDEDILDI", sebep, istek_id)
             return
 
-        # 4. Kuyruk Yönetimi
+        # 4. kuyruk yönetimi
         if not ekle:
             self._iptal()
-        self.komut_kuyrugu.extend(kontrol_listesi[atla:])
+        self.komut_kuyrugu.ekle(kontrol_listesi[atla:], istek_id)
         self._feedback_yayinla(
-            "YURUTULUYOR", f"{len(msg.adimlar)} yeni görev adımı kuyruğa alındı.")
+            "YURUTULUYOR", f"{len(msg.adimlar)} yeni görev adımı kuyruğa alındı.", istek_id)
         if self.aktif is None and self._setpoint_hazir:
             self._siradaki()
 
-    # ======================================================================
-    # KOMUT YÜRÜTME
-    # ======================================================================
+    def _istek_iptal_cb(self, msg: String):
+        """/voice/iptal (kimlikli): telefon bu istekten 'komut gelmeden' vazgeçti. Komut bu arada
+        parser'dan yayınlanıp buraya ulaştıysa (yarış), kullanıcıya 'iptal' denmiş bir görev
+        yürütülmesin diye durdurulur; kuyruktaki adımları çıkarılır."""
+        istek_id = msg.data.strip()
+        if not istek_id:
+            return
+        self._iptaller.ekle(istek_id)
+        cikan = self.komut_kuyrugu.istegi_cikar(istek_id)
+        if self.aktif is not None and self.aktif_istek_id == istek_id:
+            self.get_logger().warning(f"🛑 İstek [{istek_id}] iptal edildi; yürütülen görevi durduruluyor.")
+            sonraki = list(self.komut_kuyrugu)  # başka isteklerin sıradaki adımları korunur
+            idler = []
+            while self.komut_kuyrugu:
+                idler.append(self.komut_kuyrugu.popleft()[1])
+            if self.px4.hazir:
+                self._iptal()
+            else:
+                self.aktif, self.aktif_istek_id, self.bekle_bitis = None, '', None
+                self.komut_kuyrugu.clear()
+            for adim, i in zip(sonraki, idler):
+                self.komut_kuyrugu.ekle([adim], i)
+            self._feedback_yayinla("BILGI", "İptal edilen isteğin görevi durduruldu; olduğu yerde bekliyor.",
+                                   istek_id)
+            if self.komut_kuyrugu and self._setpoint_hazir:
+                self._siradaki()
+        elif cikan:
+            self.get_logger().warning(f"🛑 İstek [{istek_id}] iptal edildi; kuyruktan {cikan} adım çıkarıldı.")
+            self._feedback_yayinla("BILGI", f"İptal edilen isteğin {cikan} adımı kuyruktan çıkarıldı.", istek_id)
+
+    # komut yürütme
     def _siradaki(self):
-        """Kuyruktan sıradaki komutu başlatır; anında biten komutları atlar."""
+        """kuyruktan sıradaki komutu başlatır; anında biten komutları atlar"""
         while self.komut_kuyrugu:
-            cmd = self.komut_kuyrugu.popleft()
+            cmd, self.aktif_istek_id = self.komut_kuyrugu.popleft()
             if self._baslat(cmd):
                 return
         self.aktif = None
+        self.aktif_istek_id = ''
         if self.durum == YURUTULUYOR:
             self.durum = HAVADA if self.px4.havada else BEKLEMEDE
 
     def _baslat(self, cmd: DroneCommand) -> bool:
-        """Komutu başlatır. Hemen biten komutlarda (hız, dur) False döner."""
+        """komutu başlatır, hemen biten komutlarda (hız, dur) False döner"""
         komut_tipi = cmd.komut.lower().strip()
         self.hedefe_varis_ani = None
 
-        # Durum değişmiş olabilir (rüzgâr, pilot, önceki adım): güncel duruma göre yeniden kontrol.
+        # durum değişmiş olabilir (rüzgâr, pilot, önceki adım): güncel duruma göre yeniden kontrol
         baslangic_durumu = self._arac_durumu()
         try:
             hedef = DroneSafetyValidator.kontrol_et(cmd, baslangic_durumu)
@@ -299,7 +327,7 @@ class MissionExecutorNode(Node):
             f"==> ADIM BAŞLATILIYOR: '{komut_tipi}' | metre={cmd.metre}, yon='{cmd.yon}', "
             f"derece={cmd.derece}, hedef={hedef.tip}")
 
-        # Komuta özel hız (yalnızca bu adım boyunca)
+        # komuta özel hız (yalnızca bu adım boyunca)
         if cmd.hiz > 0.0 and hedef.tip == 'konum':
             self.px4.hiz_ayarla(cmd.hiz)
             self.gecici_hiz_aktif = True
@@ -323,8 +351,10 @@ class MissionExecutorNode(Node):
         if hedef.tip == 'konum':
             if komut_tipi == 'kalk':
                 self.durum = KALKIYOR
+                self._kalkis_bas = simdi
+                self._kalkis_kontrolde = False
                 self._hedefe_git(hedef.poz)
-                # ARM yalnızca burada (kalkış) yapılır.
+                # arm yalnızca burada (kalkış) yapılır
                 self.px4.offboard_moduna_gec()
                 self.px4.arm()
                 self._son_istek = simdi
@@ -333,7 +363,7 @@ class MissionExecutorNode(Node):
                 self.durum = YURUTULUYOR
                 self._hedefe_git(hedef.poz)
                 if not self.px4.offboardda:
-                    self._offboard_iste()     # örn. RTL/LAND'den sonra yeniden kontrolü al
+                    self._offboard_iste()  # örn. RTL/LAND'den sonra yeniden kontrolü al
                 self._feedback_yayinla(YURUTULUYOR, self._aciklama(cmd, hedef, baslangic_durumu))
             return True
 
@@ -362,7 +392,7 @@ class MissionExecutorNode(Node):
         if k == 'git_koordinat':
             return f"GPS ({cmd.enlem}, {cmd.boylam}) koordinatına gidiliyor."
         if k == 'yakin_yere_git':
-            # Hedef zaten doğrulandı; aynı seçimi (aynı başlangıç durumu) yalnızca adını söylemek için tekrarla.
+            # hedef zaten doğrulandı, burada sadece adını söylemek için tekrar seçiliyor
             try:
                 yer, _, _, d = en_yakin_yer(cmd.tur.lower().strip(), durum)
                 return f"En yakın {cmd.tur}: {yer.ad} (~{d:.0f} m) — gidiliyor."
@@ -373,7 +403,7 @@ class MissionExecutorNode(Node):
         return f"'{k}': hedef irtifa {hedef.poz.irtifa:.1f} m."
 
     def _mod_komutu_gonder(self):
-        """in / eve_don komutunu PX4'e (yeniden) gönderir."""
+        """in / eve_don komutunu PX4'e (yeniden) gönderir"""
         if self.durum == INIYOR:
             self.px4.inis_yap()
         else:
@@ -382,7 +412,7 @@ class MissionExecutorNode(Node):
         self._son_istek = self._simdi()
 
     def _adimi_bitir(self, durum: str, mesaj: str):
-        """Aktif adımı tamamlar ve sıradakine geçer."""
+        """aktif adımı tamamlar ve sıradakine geçer"""
         self._hizi_sifirla()
         self.durum = durum
         self._feedback_yayinla(durum, mesaj)
@@ -391,19 +421,31 @@ class MissionExecutorNode(Node):
         self.hedefe_varis_ani = None
         self._siradaki()
 
-    # ======================================================================
-    # 20 Hz ANA DÖNGÜ
-    # ======================================================================
+    def _yorunge_yayinlansin(self) -> bool:
+        """in / eve_don sırasında PX4 beklenen otomatik moda GEÇTİYSE yörünge setpoint'i susar
+        (kalp atışı sürer: yeni komut gelince offboard'a hemen dönülebilsin). PX4 henüz geçmediyse
+        yayın sürer: drone geçiş anında yerinde tutulur."""
+        beklenen = BEKLENEN_MODLAR.get(self.durum)
+        return not (beklenen and self.px4.nav_state in beklenen)
+
+    # 20 hz ana döngü
     def _dongu(self):
-        # A) Telemetri kontrolü
+        # a) telemetri kontrolü
         if not self.px4.hazir:
             if self._setpoint_hazir:
-                # Akışı kesme: bağlantı kısa süreli koptuysa PX4 offboard'dan düşmesin.
-                self.px4.setpoint_yayinla(dt=self.dt)
-                if not self._telemetri_kayip:
+                # akışı kesme: bağlantı kısa süreli koptuysa PX4 offboard'dan düşmesin.
+                # dt=0: hedef noktası ilerlemez, drone o anki ara noktada yerinde bekler
+                self.px4.setpoint_yayinla(dt=0.0, yorunge=self._yorunge_yayinlansin())
+                simdi = self._simdi()
+                if self._telemetri_kayip_bas is None:
+                    self._telemetri_kayip_bas = simdi
+                    self.get_logger().warning(
+                        "⏸ PX4 telemetrisi gecikti; görev duraklatıldı, drone yerinde bekliyor.")
+                elif (not self._telemetri_kayip
+                      and simdi - self._telemetri_kayip_bas >= self.telemetri_iptal_s):
                     self._telemetri_kayip = True
                     self.get_logger().error(
-                        "⚠️ PX4 telemetrisi kesildi/bayatladı; aktif görev iptal edildi.")
+                        f"⚠️ PX4 telemetrisi {self.telemetri_iptal_s:g} sn boyunca kesik; aktif görev iptal edildi.")
                     self.komut_kuyrugu.clear()
                     self.aktif = None
                     self.bekle_bitis = None
@@ -411,8 +453,19 @@ class MissionExecutorNode(Node):
                         "HATA", "PX4 telemetrisi kesildi; görev iptal edildi, yeni komut kabul edilmiyor.")
             return
 
+        if self._telemetri_kayip_bas is not None and not self._telemetri_kayip:
+            # kısa gecikme geçti: görev kaldığı yerden sürer; bekleme süreleri duraklama kadar kayar
+            bosluk = self._simdi() - self._telemetri_kayip_bas
+            self._telemetri_kayip_bas = None
+            if self.bekle_bitis is not None:
+                self.bekle_bitis += bosluk
+            if self.hedefe_varis_ani is not None:
+                self.hedefe_varis_ani += bosluk
+            self.get_logger().info(f"▶ PX4 telemetrisi geri geldi ({bosluk:.2f} sn); göreve devam.")
+
         if self._telemetri_kayip:
             self._telemetri_kayip = False
+            self._telemetri_kayip_bas = None
             self.get_logger().info("✅ PX4 telemetrisi geri geldi.")
             if self.px4.havada:
                 self._yerinde_kal()
@@ -422,16 +475,16 @@ class MissionExecutorNode(Node):
             self._feedback_yayinla(self.durum, "PX4 telemetrisi geri geldi; komut bekleniyor.")
 
         if not self._setpoint_hazir:
-            # İlk geçerli konum: hedefi buraya kur (0,0,0 gibi rastgele bir hedefle akış başlamasın).
+            # ilk geçerli konum: hedefi buraya kur (0,0,0 gibi rastgele bir hedefle akış başlamasın)
             self._hedefe_git(self.px4.poz())
             self._setpoint_hazir = True
 
-        # B) PX4 Setpoint Yayını (offboard failsafe kuralı)
-        self.px4.setpoint_yayinla(dt=self.dt)
+        # b) PX4 setpoint yayını (offboard failsafe kuralı)
+        self.px4.setpoint_yayinla(dt=self.dt, yorunge=self._yorunge_yayinlansin())
 
         simdi = self._simdi()
 
-        # C) Pilot/failsafe motorları durdurduysa
+        # c) pilot/failsafe motorları durdurduysa
         if self.durum in (HAVADA, YURUTULUYOR) and not self.px4.armed:
             self.get_logger().warning("Drone artık arm değil; kuyruk temizlendi.")
             self.komut_kuyrugu.clear()
@@ -439,11 +492,11 @@ class MissionExecutorNode(Node):
             self.durum = BEKLEMEDE
             self._feedback_yayinla(BEKLEMEDE, "Drone artık arm değil; kuyruk temizlendi.")
 
-        # D) Aktif komut yoksa kuyruktan al
+        # d) aktif komut yoksa kuyruktan al
         if self.aktif is None and self.komut_kuyrugu:
             self._siradaki()
 
-        # E) Duruma göre ilerleme
+        # e) duruma göre ilerleme
         if self.durum == KALKIYOR:
             self._kalkis_denetle(simdi)
         elif self.durum in (INIYOR, EVE_DONUYOR):
@@ -451,9 +504,38 @@ class MissionExecutorNode(Node):
         elif self.aktif is not None:
             self._aktif_komut_denetle(simdi)
 
+    def _kalkisi_kes(self, seviye: str, sebep: str, kontrolu_al: bool = True):
+        if seviye == 'error':
+            self.get_logger().error(f"❌ {sebep}")
+        else:
+            self.get_logger().warning(f"⚠️ {sebep}")
+        self._kalkis_bas = None
+        istek_id = self.aktif_istek_id
+        self._iptal(kontrolu_al)  # kuyruk temizlenir; havadaysa asılı kalır, yerde armed ise disarm
+        self._feedback_yayinla("HATA", sebep, istek_id)
+
     def _kalkis_denetle(self, simdi: float):
-        # ARM ve OFFBOARD yalnızca kalkışta, 1 sn arayla yeniden istenir.
-        if simdi - self._son_istek >= self.MOD_ISTEK_ARALIGI:
+        # PX4 bir kez armed + offboard olduktan sonra çıkarsa pilot / failsafe devraldı: zorla geri ALINMAZ
+        if self.px4.armed and self.px4.offboardda:
+            self._kalkis_kontrolde = True
+        elif self._kalkis_kontrolde:
+            if not self.px4.armed:
+                self._kalkisi_kes('warn', "Kalkış sırasında motorlar durduruldu (pilot/failsafe); kalkış iptal edildi.",
+                                  kontrolu_al=False)
+            else:
+                self._kalkisi_kes('warn', f"Kalkış sırasında PX4 offboard'dan çıktı (nav_state={self.px4.nav_state}, "
+                                          "pilot/failsafe); kalkış iptal edildi, kontrol geri alınmıyor.",
+                                  kontrolu_al=False)
+            return
+        # arm/offboard kabul edilmezse sonsuza dek yeniden denenmez
+        if not self._kalkis_kontrolde and self._kalkis_bas is not None \
+                and simdi - self._kalkis_bas >= self.KALKIS_ZAMAN_ASIMI_S:
+            neden = (" (ön uçuş kontrolleri başarısız)" if not self.px4.pre_flight_checks_pass else "")
+            self._kalkisi_kes('error', f"PX4 {self.KALKIS_ZAMAN_ASIMI_S:g} sn içinde arm/offboard kabul etmedi{neden}; "
+                                       "kalkış iptal edildi.")
+            return
+        # arm ve offboard yalnızca kalkışta, 1 sn arayla yeniden istenir
+        if not self._kalkis_kontrolde and simdi - self._son_istek >= self.MOD_ISTEK_ARALIGI:
             if not self.px4.offboardda:
                 self.px4.offboard_moduna_gec()
             if not self.px4.armed:
@@ -463,7 +545,7 @@ class MissionExecutorNode(Node):
             self._adimi_bitir(HAVADA, "'kalk' adımı tamamlandı.")
 
     def _mod_denetle(self, simdi: float):
-        """in / eve_don: PX4 moda geçene kadar yeniden gönder; motorlar durunca bitir."""
+        """in / eve_don: PX4 moda geçene kadar yeniden gönder; motorlar durunca bitir"""
         if not self.px4.armed:
             mesaj = "İniş başarıyla tamamlandı." if self.durum == INIYOR else "Eve dönüş ve iniş tamamlandı."
             self._adimi_bitir(BEKLEMEDE, mesaj)
@@ -475,7 +557,7 @@ class MissionExecutorNode(Node):
             return
 
         if self._mod_onaylandi:
-            # PX4 beklenen moddaydı ama çıktı (pilot ya da failsafe başka moda aldı).
+            # PX4 beklenen moddaydı ama çıktı (pilot ya da failsafe başka moda aldı)
             self.get_logger().warning(f"PX4 {self.durum} modundan çıktı (nav_state={self.px4.nav_state}).")
             self.aktif = None
             self.komut_kuyrugu.clear()
@@ -500,7 +582,7 @@ class MissionExecutorNode(Node):
     def _aktif_komut_denetle(self, simdi: float):
         _, hedef = self.aktif
 
-        # Konum/bekleme sırasında PX4 offboard'dan çıktıysa (pilot, failsafe) zorla geri ALMA.
+        # Konum/bekleme sırasında PX4 offboard'dan çıktıysa (pilot, failsafe) zorla geri alma
         if self.px4.havada and not self.px4.offboardda:
             istek = self._offboard_istek_ani
             if istek is None or simdi - istek > self.OFFBOARD_TOLERANS_S:
@@ -525,7 +607,7 @@ class MissionExecutorNode(Node):
             self._adimi_bitir(HAVADA, f"'{komut}' adımı tamamlandı.")
 
     def _vardi_mi(self, simdi: float) -> bool:
-        """Hedefe mesafe, hız ve yaw eşiklerinin altında BEKLEME_HOLD_SURESI kadar kalındı mı?"""
+        """hedefe mesafe, hız ve yaw eşiklerinin altında BEKLEME_HOLD_SURESI kadar kalındı mı?"""
         h = self.son_hedef
         p = self.px4.poz()
         kalan = math.dist((h.x, h.y, h.z), (p.x, p.y, p.z))
@@ -548,7 +630,7 @@ def main(args=None):
     except (KeyboardInterrupt, ExternalShutdownException):
         node.get_logger().info("MissionExecutor klavyeden durduruldu.")
     except Exception:
-        if rclpy.ok():   # Ctrl+C sonrası (launch) bağlam kapanınca gelen hata normaldir
+        if rclpy.ok():  # ctrl+c sonrası (launch) bağlam kapanınca gelen hata normaldir
             raise
     finally:
         node.destroy_node()

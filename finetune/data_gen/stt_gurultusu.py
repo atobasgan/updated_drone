@@ -1,12 +1,4 @@
-"""Gorev 4.3: STT hata taklidi. Model gercekte temiz metin degil Whisper ciktisi gorur.
-
-Hatalar uydurma degil; Faz 3 olcumunde (DRONE_SOZLUGU.txt Bolum 5) Whisper'in
-gercekten yaptiklari. Etiket DEGISMEZ: "sağ dön" hala {"komut":"don","yon":"sag"}.
-
-Bilerek EKLENMEYENLER (anlami degistirir ya da tehlikeli):
-  "kalk" -> "kal"   : "havada kal" ile karisir; model "kal"i kalkis sanmamali
-  "in"   -> "bin"   : "bin" bir sayi (1000)
-"""
+"""gorev 4.3: stt hata taklidi"""
 
 # (dogru, yanlis duyulan): yalnizca butun kelime eslesirse uygulanir
 KELIME_HATALARI = [
@@ -24,12 +16,12 @@ KELIME_HATALARI = [
     ('derece', 'derecede'), ('saniye', 'saniyede'),
 ]
 
-# Turkce harf kaybi (dusuk kaliteli STT / klavye)
+# turkce harf kaybi (dusuk kaliteli stt / klavye)
 ASCII = str.maketrans('ıışğçöüİŞĞÇÖÜ', 'iisgcouISGCOU')
 
 
 def kelime_hatasi(rng, cumle):
-    """Cumlede gecen kelimelerden birini, bilinen bir yanlis duyumla degistirir."""
+    """cumlede gecen kelimelerden birini, bilinen bir yanlis duyumla degistirir"""
     kelimeler = cumle.split()
     adaylar = [(i, yanlis) for i, k in enumerate(kelimeler)
                for dogru, yanlis in KELIME_HATALARI if k == dogru]
@@ -41,7 +33,7 @@ def kelime_hatasi(rng, cumle):
 
 
 def baglac_dusur(rng, cumle):
-    """Kisa, vurgusuz baglaclar STT'de kaybolur: "kalk ve yüksel" -> "kalk yüksel"."""
+    """kisa, vurgusuz baglaclar stt'de kaybolur: "kalk ve yüksel" -> "kalk yüksel" """
     kelimeler = cumle.split()
     adaylar = [i for i, k in enumerate(kelimeler) if k == 've' and 0 < i < len(kelimeler) - 1]
     if not adaylar:
@@ -51,7 +43,7 @@ def baglac_dusur(rng, cumle):
 
 
 def whisper_bicimi(rng, cumle):
-    """Whisper cumle basini buyuk yazar, sonuna nokta koyar, virgul ekler."""
+    """whisper cumle basini buyuk yazar, sonuna nokta koyar, virgul ekler"""
     if not cumle:
         return cumle
     cumle = cumle[0].upper() + cumle[1:]
@@ -61,7 +53,7 @@ def whisper_bicimi(rng, cumle):
 
 
 def gurultu_ekle(rng, cumle):
-    """Bir ya da birkac bozulma uygular. Hangi bozulmalarin uygulandigini da dondurur."""
+    """bir ya da birkac bozulma uygular"""
     uygulanan = []
     if rng.random() < 0.6:
         yeni = kelime_hatasi(rng, cumle)

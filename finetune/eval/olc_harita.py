@@ -34,7 +34,7 @@ TABLO = os.path.join(FINETUNE, 'eval', 'sonuclar_faz5.md')
 
 
 def harita_hata_turu(beklenen, uretilen):
-    """hata_turu + yere_git'te yanlis yer adi ('sayi' diye sayilmasin)."""
+    """hata_turu + yere_git'te yanlis yer adi ('sayi' diye sayilmasin)"""
     if len(beklenen) == len(uretilen) and any(
             b['komut'] == u['komut'] == 'yere_git' and b.get('ad') != u.get('ad') for b, u in zip(beklenen, uretilen)):
         return 'yer_adi'
@@ -46,7 +46,7 @@ def ozet(hatalar):
 
 
 def harita_hatalari_yaz(yol, hatalar):
-    """olc.hatalari_yaz'in aynisi; etiket harita_hata_turu'ndan (yanlis yer adi 'sayi' gorunmesin)."""
+    """olc.hatalari_yaz'in aynisi; etiket harita_hata_turu'ndan (yanlis yer adi 'sayi' gorunmesin)"""
     os.makedirs(os.path.dirname(yol), exist_ok=True)
     with open(yol, 'w', encoding='utf-8') as f:
         for metin, norm, beklenen, uretilen, kaynak, hata in hatalar:

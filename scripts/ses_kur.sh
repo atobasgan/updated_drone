@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
-# Faz 3 ses bagimliliklari: PortAudio, faster-whisper, Silero VAD (torch CPU), sounddevice.
-#   ./scripts/ses_kur.sh                 # + STT modelini (small) onceden indir
-#   STT_MODELLER="small large-v3-turbo" ./scripts/ses_kur.sh
-# Ubuntu'da sistem Python'una pip ile kurmak icin --break-system-packages gerekir
-# (ROS 2 node'lari sistem Python'unu kullanir).
+# faz 3 ses bagimliliklari: PortAudio, faster-whisper, silero vad (torch cpu), sounddevice
 set -euo pipefail
 PIP="python3 -m pip install --user --break-system-packages"
 
 if command -v apt >/dev/null; then
   sudo apt install -y libportaudio2 portaudio19-dev python3-numpy
 fi
-# torch'un CPU surumu (CUDA'li varsayilan teker ~2 GB); VAD icin yeterli.
+# torch'un cpu surumu (cuda'li varsayilan teker ~2 gb); vad icin yeterli
 $PIP torch --index-url https://download.pytorch.org/whl/cpu
 $PIP faster-whisper silero-vad sounddevice
 

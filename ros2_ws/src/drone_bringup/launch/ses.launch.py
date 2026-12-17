@@ -1,8 +1,4 @@
-"""Faz 3: stt_node (mikrofon / WAV -> /voice/stt).
-
-    ros2 launch drone_bringup ses.launch.py
-    ros2 launch drone_bringup ses.launch.py mod:=dosya
-"""
+"""faz 3: stt_node (mikrofon / wav -> /voice/stt)"""
 import os
 
 from ament_index_python.packages import get_package_share_directory

@@ -1,9 +1,4 @@
-"""Metin -> komut hatti (ROS'tan bagimsiz):
-
-    normalize -> acil kelime -> hizli yol -> (onbellek) -> LLM
-
-parser_node bunu kullanir; degerlendir.py ayni hatti ROS olmadan olcer.
-"""
+"""metin -> komut hatti (ros'tan bagimsiz)"""
 from collections import OrderedDict
 from dataclasses import dataclass, field
 import time
@@ -12,15 +7,15 @@ from . import fast_path
 from .normalize import normalize
 from .schema import bilinmiyor_mu
 
-# Cumle bunlarla baslarsa yeni komut mevcut kuyrugun SONUNA eklenir (MIMARI 3.9)
+# cumle bunlarla baslarsa yeni komut mevcut kuyrugun sonuna eklenir (mimari 3.9)
 KUYRUK_BAGLACLARI = ('sonra', 'ardından', 'daha sonra', 'ondan sonra', 'arkasından')
 
 
 @dataclass
 class Cozum:
-    metin: str                       # normalize metin
-    adimlar: list = field(default_factory=list)   # sema bicimi; bos = komut yok
-    kaynak: str = ''                 # acil | hizli_yol | onbellek | llm | yok
+    metin: str
+    adimlar: list = field(default_factory=list)  # sema bicimi; bos = komut yok
+    kaynak: str = ''  # acil | hizli_yol | onbellek | llm | yok
     kuyruga_ekle: bool = False
     sure_ms: float = 0.0
     llm_ms: float = 0.0
@@ -59,7 +54,7 @@ class KomutCozucu:
         if not metin:
             return Cozum(metin, kaynak='yok', hata='boş metin')
 
-        # 1) Acil kelime: hicbir sey beklemeden DUR (baglac olsa bile)
+        # 1) acil kelime: hicbir sey beklemeden dur (baglac olsa bile)
         if fast_path.acil_mi(metin):
             return Cozum(metin, [{'komut': 'dur'}], 'acil')
 
@@ -67,19 +62,19 @@ class KomutCozucu:
         if not govde:
             return Cozum(metin, kaynak='yok', hata='boş metin')
 
-        # 2) Hizli yol
+        # 2) hizli yol
         if self.hizli_yol:
             sonuc = fast_path.coz(govde)
             if sonuc is not None:
                 return Cozum(metin, sonuc['adimlar'], 'hizli_yol', ekle)
 
-        # 3) Onbellek (ayni normalize cumle tekrar gelirse)
+        # 3) onbellek (ayni normalize cumle tekrar gelirse)
         if govde in self._onbellek:
             self._onbellek.move_to_end(govde)
             adimlar = self._onbellek[govde]
             return Cozum(metin, list(adimlar), 'onbellek', ekle)
 
-        # 4) LLM
+        # 4) llm
         if self.llm is None:
             return Cozum(metin, kaynak='yok', kuyruga_ekle=ekle, hata='LLM yok, hızlı yol eşleşmedi')
         sonuc = self.llm.cevir(govde)

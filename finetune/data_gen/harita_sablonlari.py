@@ -1,15 +1,6 @@
-"""Gorev 5.4: "Anıtkabir'e git" -> yere_git {ad} icin sablonlar ve yer adlari.
+"""gorev 5.4: "Anıtkabir'e git" -> yere_git {ad} icin sablonlar ve yer adlari"""
 
-Etiket kurali (tek ve basit): ad = cumlede gecen yer adinin YALIN hali, normalize edilmis
-(kucuk harf). "kızılay meydanı'na uç" -> {"komut":"yere_git","ad":"kızılay meydanı"}.
-Model adi cumleden KOPYALAR; harita servisi (Nominatim / Google) buyuk-kucuk harfe bakmaz.
-
-Yer adlari train / val / test'e AYRILIR: testteki yerler egitimde hic gorulmez,
-model ezber degil "kopyalama" kuralini ogrenmeli. Sablonlar da ayni sekilde ayrilir.
-Yer adlarinda sayi ve acil kelime (dur, iptal, acil, stop) YOK: kontrol.py kurallari.
-"""
-
-# Bosluklar: {yer_e} yonelme hali ("anıtkabir'e"), {yer} yalin hal ("anıtkabir")
+# bosluklar: {yer_e} yonelme hali ("anıtkabir'e"), {yer} yalin hal ("anıtkabir")
 YERE_GIT_SABLONLARI = [
     '{yer_e} git', '{yer_e} uç', '{yer_e} doğru uç', '{yer_e} doğru git', '{yer_e} kadar uç',
     '{yer_e} götür', 'hemen {yer_e} git', 'şimdi {yer_e} uç', '{yer_e} gidelim', '{yer_e} uçar mısın',
@@ -20,12 +11,12 @@ YERE_GIT_SABLONLARI = [
     '{yer} civarına uç', 'haydi {yer_e} uç',
 ]
 
-# Cok adimli cumlede yere_git ilk adimsa ulac: "anıtkabir'e gidip in"
+# cok adimli cumlede yere_git ilk adimsa ulac: "anıtkabir'e gidip in"
 YERE_GIT_ULAC = ['{yer_e} gidip', '{yer_e} uçup', '{yer_e} varınca', '{yer} üzerine gidip']
 
-# (yalin ad, iyelik eki var mi). Iyelikli birlesik adlar "-na/-ne" alir: "Gençlik Parkı'na".
+# (yalin ad, iyelik eki var mi)
 YER_ADLARI = [
-    # Ankara
+    # ankara
     'Anıtkabir', 'Kızılay Meydanı', 'Atakule', 'Gençlik Parkı', 'Ankara Kalesi', 'Kocatepe Camii',
     'Ulus Meydanı', 'Hamamönü', 'Seğmenler Parkı', 'Botanik Parkı', 'Dikmen Vadisi', 'Eymir Gölü',
     'Mogan Gölü', 'Ankara Garı', 'Tunalı Hilmi Caddesi', 'Armada', 'Kuğulu Park', 'Aşti',
@@ -34,7 +25,7 @@ YER_ADLARI = [
     'Harikalar Diyarı', 'Ankapark', 'Sıhhiye Köprüsü', 'Ankara Üniversitesi', 'Kavaklıdere', 'Çayyolu',
     'Batıkent', 'Keçiören', 'Altınpark', 'Hacı Bayram Camii', 'Cebeci Stadyumu', 'Kuğulu Göl',
     'Beypazarı', 'Ahlatlıbel', 'Göksu Parkı', 'Sakarya Caddesi', 'Ulus Heykeli', 'Tandoğan',
-    # Istanbul, Izmir ve digerleri
+    # istanbul, izmir ve digerleri
     'Galata Kulesi', 'Kız Kulesi', 'Taksim Meydanı', 'Sultanahmet Camii', 'Ayasofya', 'Dolmabahçe Sarayı',
     'Emirgan Korusu', 'Maçka Parkı', 'Kadıköy İskelesi', 'Belgrad Ormanı', 'Saat Kulesi', 'Kordon',
     'Kültürpark', 'Konak Meydanı', 'Alsancak', 'Bostanlı', 'Karşıyaka Çarşısı', 'Kemeraltı',
@@ -44,7 +35,7 @@ YER_ADLARI = [
     'Kuzguncuk', 'Çamlıca Tepesi', 'Orman Evi', 'Fabrika', 'Tren İstasyonu', 'Şehir Hastanesi',
 ]
 
-# "bir yere git" turu: yer belirsiz -> bilinmiyor. Faz 4'teki "en yakın yere uç" negatiflerine ek.
+# "bir yere git" turu: yer belirsiz -> bilinmiyor
 HARITA_NEGATIFLERI = [
     'oraya git', 'şuraya uç', 'bir yere git', 'herhangi bir yere uç', 'başka bir yere git',
     'oraya doğru uç', 'şu tarafa git', 'bilmediğin bir yere git', 'güzel bir yere uç', 'uzak bir yere git',
@@ -67,8 +58,7 @@ def _son_unlu(kelime):
 
 
 def yonelme(ad):
-    """Yalin yer adi -> yonelme hali, kesme isaretiyle: anıtkabir -> anıtkabir'e,
-    gençlik parkı -> gençlik parkı'na, odtü -> odtü'ye. Ad normalize edilmis (kucuk harf) gelir."""
+    """yalin yer adi -> yonelme hali, kesme isaretiyle: anıtkabir -> anıtkabir'e"""
     ek = 'a' if _son_unlu(ad) in _KALIN else 'e'
     son = ad[-1]
     if son in _KALIN or son in _INCE:

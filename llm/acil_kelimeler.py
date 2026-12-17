@@ -1,21 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-acil_kelimeler.py: ACİL DURDURMA KELİMELERİNİN TEK KAYNAĞI
-==========================================================
-Bu liste projede YALNIZCA burada tanımlanır. Diğer modüller buradan import eder:
-  - 03_fast_path.py        -> acil_mi()   : parser LLM'i beklemeden 'dur' üretir
-  - 04_komut_cozucu.py     -> (03 üzerinden)
-  - 05_parser_node.py      -> (03 üzerinden) acil komut kilidi/kuyruğu atlar
-  - 08_stt_sozluk_ve_filtre.py -> DURDURMA : STT filtreleri bu kelimeleri ASLA atmaz
-
-Neden tek yer? Önceden STT filtresi {'vazgeç', 'fren'} kelimelerini durdurma sayıyor,
-parser ise saymıyordu: STT "Fren yap." metnini korumaya alıyor, parser ise onu
-acil yol yerine LLM'e gönderiyordu. İki liste ayrı tutulursa yine ayrışır.
-
-Kural: Yanlışlıkla durmak her zaman güvenlidir; şüphede kelimeyi listeye ekle.
-Eşleşme KELİME bazındadır: "durum nedir" cümlesindeki "durum" tetiklemez.
-"""
+"""acil_kelimeler.py: acil durdurma kelimelerinin tek kaynağı"""
 
 import re
 
@@ -33,17 +18,17 @@ _NOKTALAMA = re.compile(r"[^\w\s]")
 
 
 def tr_kucuk(metin: str) -> str:
-    """Türkçe küçük harf: Python'da 'İ'.lower() 'i' + birleşik nokta verir, 'I' -> 'i' olur."""
+    """türkçe küçük harf: python'da 'İ'.lower() 'i' + birleşik nokta verir, 'I' -> 'i' olur"""
     return metin.replace('İ', 'i').replace('I', 'ı').lower()
 
 
 def kelimeler(metin: str) -> list:
-    """Küçük harfe çevrilmiş, noktalaması atılmış kelime listesi."""
+    """küçük harfe çevrilmiş, noktalaması atılmış kelime listesi"""
     return _NOKTALAMA.sub(' ', tr_kucuk(metin or '')).split()
 
 
 def acil_mi(metin: str) -> bool:
-    """Metinde acil durdurma kelimesi varsa True. Ham ya da normalize metinle çalışır."""
+    """metinde acil durdurma kelimesi varsa True"""
     return not ACIL_KELIMELER.isdisjoint(kelimeler(metin))
 
 

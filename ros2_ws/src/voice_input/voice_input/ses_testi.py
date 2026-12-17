@@ -29,7 +29,8 @@ from std_msgs.msg import String
 
 from .etiketler import etiketleri_oku, karsilastir, varsayilan_klasor, yuzdelik
 
-ALANLAR = ('komut', 'metre', 'derece', 'yon', 'enlem', 'boylam', 'tur', 'saniye', 'mps')
+# DroneCommand.msg alanlari (msg'da 'mps' yok: hiz; yere_git icin ad)
+ALANLAR = ('komut', 'metre', 'derece', 'yon', 'enlem', 'boylam', 'tur', 'ad', 'saniye', 'hiz')
 
 
 class SesTesti(Node):
@@ -45,7 +46,7 @@ class SesTesti(Node):
         self._bekleyen = None
 
     def gonder(self, yol, zaman_asimi):
-        """Dosyayi gonderir; (duyulan metin, uretilen adimlar, sure_s) dondurur."""
+        """dosyayi gonderir; (duyulan metin, uretilen adimlar, sure_s) dondurur"""
         with self._kilit:
             self._bekleyen, self._stt, self._adimlar = yol, None, None
             self._olay.clear()
@@ -66,7 +67,7 @@ class SesTesti(Node):
         with self._kilit:
             if self._bekleyen and m.dosya == self._bekleyen:
                 self._stt = m
-                if not m.metin.strip():      # parser bos metni yok sayar
+                if not m.metin.strip():  # parser bos metni yok sayar
                     self._bitir([])
 
     def _komut_cb(self, m):

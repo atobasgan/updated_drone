@@ -1,10 +1,4 @@
-"""harita_parser_node: parser_node + Faz 5 harita komutlari (yere_git, "en yakın X'e git" hizli yolu).
-
-    ros2 run command_parser harita_parser_node --ros-args --params-file parser.yaml
-
-ParserNode'un TAMAMI aynen calisir (parametreler, topic'ler, isinma, acil nesli...);
-yalnizca LLM istemcisi ve komut cozucu harita surumleriyle degistirilir.
-"""
+"""harita_parser_node: parser_node + faz 5 harita komutlari"""
 import rclpy
 from rclpy.executors import MultiThreadedExecutor
 
@@ -28,7 +22,7 @@ class HaritaParserNode(ParserNode):
 def main(args=None):
     rclpy.init(args=args)
     node = HaritaParserNode()
-    yurutucu = MultiThreadedExecutor(num_threads=3)      # parser_node.main ile ayni
+    yurutucu = MultiThreadedExecutor(num_threads=3)  # parser_node.main ile ayni
     yurutucu.add_node(node)
     try:
         yurutucu.spin()

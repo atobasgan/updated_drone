@@ -1,21 +1,7 @@
-"""Metin normalizasyonu (Gorev 2.1, MIMARI.txt 3.6).
-
-STT'den (ya da klavyeden) gelen metni tek bicime sokar:
-  - Turkce kucuk harf (I -> ı, İ -> i), noktalama temizligi
-  - yaziyla sayi -> rakam:  "beş yüz" -> 500, "bin iki yüz" -> 1200,
-                            "bir buçuk" -> 1.5, "yüz elliye" -> "150'ye"
-  - birimler: metre/mt/m -> "m", kilometre/km -> metreye cevrilir,
-              derece -> "°", sn -> saniye
-  - zaman ve hiz (Faz 4): "2 dakika" -> "120 saniye",
-              "15 km/saat" / "saatte 15 km" -> "4.17 m s", "5 metre bölü saniye" -> "5 m s"
-Sayilari LLM'e birakmiyoruz; burada kesin ceviriyoruz.
-
-    >>> normalize("Beş Yüz Metre Yüksel!")
-    '500 m yüksel'
-"""
+"""metin normalizasyonu (gorev 2.1, MIMARI.txt 3.6)"""
 import re
 
-# "on" (10) ile ayni yazilan zamir halleri: "ondan sonra" -> 10'dan sonra OLMAMALI
+# "on" (10) ile ayni yazilan zamir halleri: "ondan sonra" -> 10'dan sonra olmamali
 ZAMIRLER = frozenset({'ona', 'ondan', 'onda', 'onu'})
 
 BIRLER = {
@@ -29,17 +15,16 @@ ONLAR = {
 CARPANLAR = {'yüz': 100, 'bin': 1000, 'milyon': 1000000}
 SAYI_KELIMELERI = {**BIRLER, **ONLAR, **CARPANLAR}
 
-# Ek almis sayi kelimeleri icin unsuz yumusamasi: "dörde", "buçuğa"
+# ek almis sayi kelimeleri icin unsuz yumusamasi: "dörde", "buçuğa"
 YUMUSAMA = {'dörd': 'dört', 'buçuğ': 'buçuk'}
-# Yalnizca yon/yer ekleri: "yüze", "elliye", "ona", "bine", "yüzden"
+# yalnizca yon/yer ekleri: "yüze", "elliye", "ona", "bine", "yüzden"
 EKLER = ('den', 'dan', 'ten', 'tan', 'ye', 'ya', 'de', 'da', 'te', 'ta', 'e', 'a')
 
-# Uzun secenekler once: yoksa "meter" kelimesinde "m" eslesir ve birim taninmaz.
-# meter / metve / mete: Whisper'in "metre" icin en sik yanlis yazimlari (DRONE_SOZLUGU.txt)
+# uzun secenekler once: yoksa "meter" kelimesinde "m" eslesir ve birim taninmaz
 BIRIM_DESENI = re.compile(r"^(metre|meter|metve|mete|metro?|mt|m)('?)(.*)$")
 KM_DESENI = re.compile(r"^(kilometre|km)('?)(.*)$")
 DERECE_DESENI = re.compile(r"^(derece|°)('?)(.*)$")
-# Birim kelimesinin arkasina gelebilecek ekler ("metreye", "m'de", "metrelik")
+# birim kelimesinin arkasina gelebilecek ekler ("metreye", "m'de", "metrelik")
 BIRIM_EKLERI = {'', 'ye', 'ya', 'e', 'a', 'de', 'da', 'den', 'dan', 'lik', 'lık', 'yi', 'yı', 'si', 'sı'}
 # "bir", "yarım" tek basina ancak arkasindan birim gelirse sayi sayilir ("bir şey" sayi degil)
 _ZAMAN_DESENI = re.compile(r'^(saniye|sn|dakika|tur)\w*$')
@@ -51,7 +36,7 @@ _APOSTROF = re.compile(r"[’‘`´]")
 
 
 def tr_kucuk(metin):
-    """Turkce kurallarina uygun kucuk harf."""
+    """turkce kurallarina uygun kucuk harf"""
     return metin.replace('I', 'ı').replace('İ', 'i').lower()
 
 
@@ -62,7 +47,7 @@ def _sayi_yaz(deger):
 
 
 def _ekli_sayi(token):
-    """'elliye' -> ('elli', 'ye'); ek yoksa ya da sayi degilse None."""
+    """'elliye' -> ('elli', 'ye'); ek yoksa ya da sayi degilse None"""
     for ek in EKLER:
         if token.endswith(ek) and len(token) > len(ek):
             kok = token[:-len(ek)].rstrip("'")
@@ -89,7 +74,7 @@ def _rakam_mi(token):
 
 
 class _Toplayici:
-    """Turkce sayi kelimelerini soldan saga toplar: 'bin iki yüz elli' -> 1250."""
+    """turkce sayi kelimelerini soldan saga toplar: 'bin iki yüz elli' -> 1250"""
 
     def __init__(self):
         self.toplam = 0
@@ -129,8 +114,7 @@ def _sayilari_cevir(tokenler):
             i += 1
             continue
 
-        # Tek basina "bir"/"on" gibi belirsiz kelimeler. Ayrica "bir elli metre" (= "bi elli",
-        # yaklasik 50): Turkcede "bir" onlar/yuzler basamagindan ONCE gelmez (51 = "elli bir").
+        # tek basina "bir"/"on" gibi belirsiz kelimeler
         sonraki_kok = (_ekli_sayi(sonraki) or (sonraki,))[0]
         if tok == 'bir' and (sonraki_kok in ONLAR or sonraki_kok in ('yüz', 'bin') or _rakam_mi(sonraki)):
             cikti.append(tok)
@@ -141,7 +125,7 @@ def _sayilari_cevir(tokenler):
             cikti.append(tok)
             i += 1
             continue
-        if ekli and tok in ZAMIRLER:   # "ona git", "ondan sonra" (zamir) sayi degil
+        if ekli and tok in ZAMIRLER:  # "ona git", "ondan sonra" (zamir) sayi degil
             cikti.append(tok)
             i += 1
             continue
@@ -217,12 +201,8 @@ def _yuvarla(deger):
 
 
 def _zaman_ve_hizi_cevir(tokenler):
-    """Carpma/bolme LLM'e birakilmaz: dakika -> saniye, km/saat -> m/s.
-
-    Bu fonksiyon _birimleri_cevir'den SONRA calisir; km zaten metreye donmustur
-    ("15 km/saat" -> "15000 m saat").
-    """
-    t = [x for i, x in enumerate(tokenler)            # "m bölü saniye" -> "m saniye"
+    """Carpma/bolme llm'e birakilmaz: dakika -> saniye, km/saat -> m/s"""
+    t = [x for i, x in enumerate(tokenler)  # "m bölü saniye" -> "m saniye"
          if not (x == 'bölü' and 0 < i < len(tokenler) - 1 and tokenler[i - 1] == 'm')]
     cikti = []
     i = 0
@@ -234,10 +214,10 @@ def _zaman_ve_hizi_cevir(tokenler):
             cikti += [_yuvarla(float(tok) * 60), 'saniye' if sonraki == 'dakika' else 'saniyelik']
             i += 2
         elif _rakam_mi(tok) and sonraki == 'm' and sonraki2 in ('saat', 'saatte'):
-            cikti += [_yuvarla(float(tok) / 3600), 'm', 's']          # 15000 m saat
+            cikti += [_yuvarla(float(tok) / 3600), 'm', 's']  # 15000 m saat
             i += 3
         elif tok == 'saatte' and _rakam_mi(sonraki) and sonraki2 == 'm':
-            cikti += [_yuvarla(float(sonraki) / 3600), 'm', 's']      # saatte 15000 m
+            cikti += [_yuvarla(float(sonraki) / 3600), 'm', 's']  # saatte 15000 m
             i += 3
         else:
             cikti.append(tok)
@@ -246,7 +226,7 @@ def _zaman_ve_hizi_cevir(tokenler):
 
 
 def normalize(metin):
-    """Ham metni normalize eder (bkz. modul aciklamasi)."""
+    """ham metni normalize eder (bkz. modul aciklamasi)"""
     if not metin:
         return ''
     s = tr_kucuk(metin)

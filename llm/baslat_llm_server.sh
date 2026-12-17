@@ -1,14 +1,10 @@
 #!/usr/bin/env bash
-# ==============================================================================
-# baslat_llm_server.sh
-# ==============================================================================
-# llama-server'ı Qwen modeliyle başlatan tek tuşluk betik.
-# ==============================================================================
+# llama-server başlatma betiği
 
 set -e
 
 WORKSPACE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# Öncelikle fine-tune edilmiş modeli seç
+# öncelikle fine-tune edilmiş modeli seç
 if [ -f "$WORKSPACE_DIR/../models/Qwen3-0.6B_FT.Q8_0.gguf" ]; then
     MODEL_DOSYASI="$WORKSPACE_DIR/../models/Qwen3-0.6B_FT.Q8_0.gguf"
 else
@@ -26,7 +22,7 @@ echo "=================================================="
 echo " 🚀 LLAMA-SERVER BAŞLATICI (Qwen3 0.6B)"
 echo "=================================================="
 
-# 1. Model dosyası kontrolü
+# 1. model dosyası kontrolü
 if [ ! -f "$MODEL_DOSYASI" ]; then
     echo "⚠️  Model dosyası bulunamadı:"
     echo "    $MODEL_DOSYASI"

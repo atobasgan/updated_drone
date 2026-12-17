@@ -1,4 +1,4 @@
-"""train/veri.py: kayip yalniz cevapta mi, prompt kullanimdakiyle ayni mi? (tokenizer yoksa atlanir)"""
+"""train/veri.py: kayip yalniz cevapta mi, prompt kullanimdakiyle ayni mi?"""
 import pytest
 
 transformers = pytest.importorskip('transformers')
@@ -20,7 +20,7 @@ def test_prompt_dusunmesiz_ve_kisa(tokenizer):
     satir = sohbet_ornegi('500 m yüksel', [{'komut': 'yuksel', 'metre': 500.0}])
     p = prompt_metni(tokenizer, satir['messages'])
     assert KISA_SISTEM_PROMPT in p and '500 m yüksel' in p
-    assert p.endswith('<|im_start|>assistant\n<think>\n\n</think>\n\n')     # llama-server ile ayni
+    assert p.endswith('<|im_start|>assistant\n<think>\n\n</think>\n\n')  # llama-server ile ayni
 
 
 def test_kayip_yalniz_cevapta(tokenizer):
@@ -38,4 +38,4 @@ def test_yigin_dolgusu(tokenizer):
     g = yigin_yap([a, b], tokenizer.pad_token_id)
     assert g['input_ids'].shape == g['labels'].shape == g['attention_mask'].shape
     assert g['attention_mask'][0].sum() == len(a['ids'])
-    assert (g['labels'][0, len(a['ids']):] == YOKSAY).all()                  # dolgu kayba girmez
+    assert (g['labels'][0, len(a['ids']):] == YOKSAY).all()  # dolgu kayba girmez

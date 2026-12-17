@@ -28,11 +28,11 @@ from command_parser.harita_komutlari import dogrula_genis  # noqa: E402 (yolu or
 VERI_FAZ5 = os.path.join(FINETUNE, 'data_faz5')
 BOLUMLER = ('train', 'val', 'test')
 ORAN = {'train': 1.0, 'val': 0.15, 'test': 0.25}
-# yere_git ile birlesecek Faz 4 komutlari (dur acil yoldan gider, yakin_yere_git karisiklik yaratir)
+# yere_git ile birlesecek faz 4 komutlari
 ESLER = ('kalk', 'in', 'yuksel', 'alcal', 'irtifaya_cik', 'don', 'bekle', 'hiz_ayarla', 'eve_don')
 
 
-# ------------------------------------------------------------------ 1. bol
+# 1. bol
 def bol(rng, liste, val=0.15, test=0.2):
     liste = list(liste)
     rng.shuffle(liste)
@@ -40,7 +40,7 @@ def bol(rng, liste, val=0.15, test=0.2):
     return {'test': liste[:n_test], 'val': liste[n_test:n_test + n_val], 'train': liste[n_test + n_val:]}
 
 
-# ------------------------------------------------------------------ 2. ornekler
+# 2. ornekler
 def yere_git_parcasi(rng, sablon, ad):
     ad = normalize(ad)
     return sablon.format(yer=ad, yer_e=yonelme(ad)), {'komut': 'yere_git', 'ad': ad}
@@ -62,23 +62,23 @@ def _es(rng, bolum_sablonlari):
 
 
 def cok_adimlar(rng, sablonlar_, adlar, bolum_sablonlari, adet):
-    """'kalkıp anıtkabir'e git', 'önce 30 metreye çık sonra X'e uç', 'X'e gidip in'."""
+    """'kalkıp anıtkabir'e git', 'önce 30 metreye çık sonra X'e uç', 'X'e gidip in'"""
     ornekler = []
     for _ in range(adet):
         ad = rng.choice(adlar)
         es_cumle, es_adim, es_komut = _es(rng, bolum_sablonlari)
         bicim = rng.random()
-        if bicim < 0.3 and es_komut in sablonlar.ULAC_ILK:           # "kalkıp X'e git"
+        if bicim < 0.3 and es_komut in sablonlar.ULAC_ILK:  # "kalkıp X'e git"
             ulac, es_adim = doldur(rng, rng.choice(sablonlar.ULAC_ILK[es_komut]), es_komut)
             yer_cumle, yer_adim = yere_git_parcasi(rng, rng.choice(sablonlar_), ad)
             cumle, adimlar = f'{ulac} {yer_cumle}', [es_adim, yer_adim]
-        elif bicim < 0.5:                                            # "X'e gidip in"
+        elif bicim < 0.5:  # "X'e gidip in"
             yer_cumle, yer_adim = yere_git_parcasi(rng, rng.choice(YERE_GIT_ULAC), ad)
             cumle, adimlar = f'{yer_cumle} {es_cumle}', [yer_adim, es_adim]
-        elif bicim < 0.75:                                           # "önce A sonra X'e git"
+        elif bicim < 0.75:  # "önce A sonra X'e git"
             yer_cumle, yer_adim = yere_git_parcasi(rng, rng.choice(sablonlar_), ad)
             cumle, adimlar = f'önce {es_cumle} sonra {yer_cumle}', [es_adim, yer_adim]
-        else:                                                        # "X'e git ve A"
+        else:  # "X'e git ve A"
             yer_cumle, yer_adim = yere_git_parcasi(rng, rng.choice(sablonlar_), ad)
             cumle, adimlar = f'{yer_cumle} {rng.choice(sablonlar.BAGLACLAR)} {es_cumle}', [yer_adim, es_adim]
         ornekler.append({'cumle': cumle, 'adimlar': adimlar, 'kaynak': 'harita_cok', 'sablon': 'harita:cok'})
@@ -86,7 +86,7 @@ def cok_adimlar(rng, sablonlar_, adlar, bolum_sablonlari, adet):
 
 
 def stt_bicimi(rng, ornekler, oran):
-    """Whisper cogu zaman kesme isaretini yazmaz: "anıtkabir'e" -> "anıtkabire". Etiket ayni."""
+    """whisper cogu zaman kesme isaretini yazmaz: "anıtkabir'e" -> "anıtkabire" """
     kopyalar = []
     for o in ornekler:
         if "'" in o['cumle'] and rng.random() < oran:
@@ -99,9 +99,9 @@ def negatifler(cumleler):
              'sablon': f'negatif:{c}'} for c in cumleler]
 
 
-# ------------------------------------------------------------------ 3. kontrol
+# 3. kontrol
 def harita_sorun(norm, adimlar):
-    """kontrol.sorun'un yere_git'i de taniyan hali. Sorun yoksa None."""
+    """kontrol.sorun'un yere_git'i de taniyan hali"""
     try:
         dogrula_genis({'adimlar': adimlar})
     except ValueError as e:
@@ -111,7 +111,7 @@ def harita_sorun(norm, adimlar):
             return 'ad cumlede yok'
     digerleri = [a for a in adimlar if a['komut'] != 'yere_git']
     if digerleri:
-        return sorun(norm, digerleri)            # sayi ve acil kelime kurallari aynen
+        return sorun(norm, digerleri)  # sayi ve acil kelime kurallari aynen
     if normalize(norm) != norm:
         return 'normalize tekrar uygulaninca degisiyor'
     if any(_sayi_mi(t) for t in norm.replace("'", ' ').split()):
@@ -143,9 +143,9 @@ def satir(o):
                          gurultu=o.get('gurultu', ''), komutlar=[a['komut'] for a in o['adimlar']])
 
 
-# ------------------------------------------------------------------ 4. hepsi
+# 4. hepsi
 def uret(tohum=42, tek_adet=480, cok_orani=0.3, stt_orani=0.25, eski_veri=VERI):
-    """{bolum: (eski_satirlar, yeni_satirlar)}, atilan sayaci."""
+    """{bolum: (eski_satirlar, yeni_satirlar)}, atilan sayaci"""
     rng = random.Random(tohum)
     adlar = bol(rng, YER_ADLARI)
     sablon_bolumu = bol(rng, YERE_GIT_SABLONLARI)
@@ -156,7 +156,7 @@ def uret(tohum=42, tek_adet=480, cok_orani=0.3, stt_orani=0.25, eski_veri=VERI):
     atilan = Counter()
     sonuc = {}
     for b in ('test', 'val', 'train'):
-        # cok adimin Faz 4 parcasi butun sablonlardan secilir; ayrik olan yer adlari ve yere_git sablonlari
+        # cok adimin faz 4 parcasi butun sablonlardan secilir
         es_sablonlari = sablonlar.SABLONLAR
         n_tek = max(20, int(tek_adet * ORAN[b]))
         ornekler = tek_adimlar(rng, sablon_bolumu[b], adlar[b], n_tek)
@@ -201,7 +201,7 @@ def main(argv=None):
     for b in BOLUMLER:
         eski, yeni = sonuc[b]
         jsonl_yaz(os.path.join(args.cikti, f'{b}.jsonl'), eski + yeni)
-        jsonl_yaz(os.path.join(args.cikti, f'{b}_harita.jsonl'), yeni)      # yalniz yeni ornekler (olcum)
+        jsonl_yaz(os.path.join(args.cikti, f'{b}_harita.jsonl'), yeni)  # yalniz yeni ornekler (olcum)
     dagilim_yaz(os.path.join(args.cikti, 'dagilim.md'), sonuc, atilan, adlar)
     print(' | '.join(f'{b}: {len(sonuc[b][0])}+{len(sonuc[b][1])}' for b in BOLUMLER), f'| atılan: {dict(atilan)}')
     if args.dogrula:

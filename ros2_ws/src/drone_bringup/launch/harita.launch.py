@@ -1,14 +1,4 @@
-"""Faz 5: harita komutlari ile tum sistem.
-
-    parser ─/drone/command─> harita_node ─/drone/command_harita─> mission_executor
-
-Yurutucu ayni executor.launch.py ile baslar; yalnizca girisi SetRemap ile
-/drone/command_harita'ya yonlendirilir (yurutucu kodu degismez).
-
-    ros2 launch drone_bringup harita.launch.py
-    ros2 launch drone_bringup harita.launch.py ft:=true ses_acik:=false
-    ros2 launch drone_bringup harita.launch.py harita:=/yol/benim_harita.yaml
-"""
+"""faz 5: harita komutlari ile tum sistem"""
 import os
 
 from ament_index_python.packages import get_package_share_directory

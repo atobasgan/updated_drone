@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-# "Her seyi baslat" (Gorev 0.7): tmux icinde her surec ayri pencerede.
-#   ./scripts/hepsini_baslat.sh          # sim + agent + llm + ros node'lari
-#   ./scripts/hepsini_baslat.sh faz1     # sim + agent + sadece executor
-#   HEADLESS=1 ./scripts/hepsini_baslat.sh   # Gazebo penceresiz
-#   FT=1 ./scripts/hepsini_baslat.sh         # Faz 4: fine-tune'lu model + kisa prompt
-# Kapatmak: tmux kill-session -t drone
+# her seyi baslat: tmux icinde her surec ayri pencerede
 set -euo pipefail
 source "$(dirname "$0")/ortam.sh"
 MOD="${1:-hepsi}"

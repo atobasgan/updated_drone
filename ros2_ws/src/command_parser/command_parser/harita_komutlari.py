@@ -1,14 +1,4 @@
-"""Faz 5 harita komutlari: mevcut parser'i DEGISTIRMEDEN genisletir.
-
-  yakin_yere_git {tur}  zaten semada vardi (Faz 2). Burada yalnizca hizli yol kalibi eklenir:
-                        "en yakın hastaneye git" LLM'e gitmeden < 1 ms'de cozulur (Gorev 5.3).
-  yere_git {ad}         YENI (Gorev 5.4): "Anıtkabir'e git". Serbest metin alanli tek komut.
-
-Mevcut siniflara dokunulmaz; alt siniflar yazilir:
-  HaritaLLMIstemcisi(LLMIstemcisi)  genis sema + yere_git'i de kabul eden dogrulama
-  HaritaKomutCozucu(KomutCozucu)    once harita hizli yolu, sonra her sey eskisi gibi
-parser_node yerine harita_parser_node bunlari kullanir (harita.launch.py).
-"""
+"""faz 5 harita komutlari: mevcut parser'i degistirmeden genisletir"""
 import copy
 import re
 
@@ -18,7 +8,7 @@ from .llm_client import LLMIstemcisi, LLMSonuc, _json_ayikla, tekrar_dongusu_mu
 from .prompt import SISTEM_PROMPT
 from .schema import KOMUT_SEMASI, MAX_ADIM, SemaHatasi, dogrula
 
-# ------------------------------------------------------------------ sema (Gorev 5.4)
+# sema (gorev 5.4)
 YERE_GIT_SEMASI = {
     'type': 'object',
     'properties': {'komut': {'const': 'yere_git'}, 'ad': {'type': 'string', 'minLength': 2, 'maxLength': 60}},
@@ -30,7 +20,7 @@ HARITA_SEMASI['properties']['adimlar']['items']['anyOf'].append(YERE_GIT_SEMASI)
 
 
 def dogrula_genis(veri):
-    """dogrula() + yere_git. Her adim tek tek: yere_git burada, digerleri dogrula()'da."""
+    """dogrula() + yere_git"""
     if not isinstance(veri, dict) or not isinstance(veri.get('adimlar'), list):
         raise SemaHatasi('"adimlar" listesi yok')
     if not 1 <= len(veri['adimlar']) <= MAX_ADIM:
@@ -47,7 +37,7 @@ def dogrula_genis(veri):
     return temiz
 
 
-# ------------------------------------------------------------------ few-shot prompt (hazir model)
+# few-shot prompt (hazir model)
 HARITA_SISTEM_PROMPT = SISTEM_PROMPT.replace(
     '- bekle {saniye}',
     '- yere_git {ad}: adı söylenen belirli bir yere git ("Anıtkabir\'e git" -> ad: "Anıtkabir")\n'
@@ -57,15 +47,11 @@ HARITA_SISTEM_PROMPT = SISTEM_PROMPT.replace(
 
 
 class HaritaLLMIstemcisi(LLMIstemcisi):
-    """LLMIstemcisi'nin aynisi; tek fark yere_git'i de kabul etmesi.
-
-    Ust sinifin cevir()'i yere_git'i "bilinmeyen komut" diye reddeder ama ham cevabi saklar;
-    burada ayni ham cevap genis dogrulamayla tekrar denenir. Ust sinifa dokunulmaz.
-    """
+    """LLMIstemcisi'nin aynisi; tek fark yere_git'i de kabul etmesi"""
 
     def __init__(self, *args, sema=HARITA_SEMASI, **kwargs):
         super().__init__(*args, sema=sema, **kwargs)
-        if self.sistem_prompt == SISTEM_PROMPT:          # few-shot modda yere_git'i de anlat
+        if self.sistem_prompt == SISTEM_PROMPT:  # few-shot modda yere_git'i de anlat
             self.sistem_prompt = HARITA_SISTEM_PROMPT
 
     def cevir(self, metin):
@@ -81,8 +67,7 @@ class HaritaLLMIstemcisi(LLMIstemcisi):
         return LLMSonuc(adimlar=adimlar, ham=sonuc.ham, sure_ms=sonuc.sure_ms)
 
 
-# ------------------------------------------------------------------ hizli yol (Gorev 5.3)
-# Semadaki yer turu -> cumlede yonelme hali. "en yakın X(e) git/uç/götür/gidelim"
+# hizli yol (gorev 5.3)
 YER_KALIPLARI = {
     'hastane': 'hastaneye', 'eczane': 'eczaneye', 'benzinlik': "benzinliğe|akaryakıt istasyonuna",
     'polis': 'polis merkezine|karakola|polise', 'itfaiye': 'itfaiyeye|itfaiye istasyonuna',
@@ -94,7 +79,7 @@ _HARITA_DESENI = re.compile(
 
 
 def harita_hizli_yol(govde):
-    """Normalize metin -> [{'komut': 'yakin_yere_git', 'tur': ...}] ya da None (LLM'e gider)."""
+    """normalize metin -> [{'komut': 'yakin_yere_git', 'tur': ...}] ya da None (llm'e gider)"""
     m = _HARITA_DESENI.fullmatch(fast_path._dolgu_temizle(govde))
     if not m:
         return None
@@ -103,7 +88,7 @@ def harita_hizli_yol(govde):
 
 
 class HaritaKomutCozucu(KomutCozucu):
-    """KomutCozucu + harita hizli yolu. Acil kelime her zaman once gelir (ust sinif)."""
+    """KomutCozucu + harita hizli yolu"""
 
     def _coz(self, metin):
         if metin and self.hizli_yol and not fast_path.acil_mi(metin):

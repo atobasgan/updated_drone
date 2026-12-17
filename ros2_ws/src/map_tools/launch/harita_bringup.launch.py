@@ -1,16 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-harita_bringup.launch.py: harita_node + mission_executor (+ istenirse places_node).
-
-    parser -> /drone/command -> harita_node -> /drone/command_harita -> mission_executor
-
-Executor'ın koduna dokunulmaz; '/drone/command' aboneliği '/drone/command_harita'ya yönlendirilir.
-
-  ros2 launch map_tools harita_bringup.launch.py                       # OSM (internet)
-  ros2 launch map_tools harita_bringup.launch.py saglayici:=yerel      # çevrimdışı (simülasyon)
-  ros2 launch map_tools harita_bringup.launch.py places:=true          # + /map/find_nearest
-"""
+"""harita_bringup.launch.py: harita_node + mission_executor (+ istenirse places_node)"""
 
 import os
 

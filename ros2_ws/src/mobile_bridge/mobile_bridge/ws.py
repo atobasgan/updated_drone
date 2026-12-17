@@ -1,19 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-ws.py: Ek paket gerektirmeyen küçük bir WebSocket sunucusu (RFC 6455, asyncio).
-
-Yalnızca bu köprünün ihtiyacı olan kısım:
-  - HTTP Upgrade el sıkışması (yol kontrolü, Sec-WebSocket-Accept)
-  - metin / ikili mesajlar, parçalı (continuation) mesajlar
-  - ping -> pong, close -> close
-  - istemci çerçeveleri MASKELİ olmak zorunda (RFC), sunucu maskesiz yollar
-  - mesaj boyutu sınırı (kötü niyetli dev çerçevelere karşı)
-"""
+"""ws.py: ek paket gerektirmeyen küçük bir WebSocket sunucusu (rfc 6455, asyncio)"""
 
 import asyncio
 import base64
 import hashlib
+import ssl
 import struct
 from typing import Awaitable, Callable, Optional, Union
 from urllib.parse import urlsplit
@@ -23,7 +15,7 @@ METIN, IKILI, KAPAT, PING, PONG, DEVAM = 0x1, 0x2, 0x8, 0x9, 0xA, 0x0
 
 
 class WSHatasi(Exception):
-    """Protokol ihlali: bağlantı kapatılır."""
+    """protokol ihlali: bağlantı kapatılır"""
 
 
 def kabul_anahtari(istemci_anahtari: str) -> str:
@@ -38,7 +30,7 @@ def _maske_coz(veri: bytes, maske: bytes) -> bytes:
 
 
 def cerceve(opkod: int, veri: bytes) -> bytes:
-    """Sunucudan istemciye tek parça (FIN) maskesiz çerçeve."""
+    """sunucudan istemciye tek parça (fin) maskesiz çerçeve"""
     n = len(veri)
     if n < 126:
         baslik = struct.pack('!BB', 0x80 | opkod, n)
@@ -50,7 +42,7 @@ def cerceve(opkod: int, veri: bytes) -> bytes:
 
 
 class WSBaglanti:
-    """El sıkışması tamamlanmış tek bir WebSocket bağlantısı."""
+    """el sıkışması tamamlanmış tek bir WebSocket bağlantısı"""
 
     def __init__(self, okuyucu: asyncio.StreamReader, yazici: asyncio.StreamWriter,
                  en_buyuk_mesaj: int = 1 << 20):
@@ -59,7 +51,9 @@ class WSBaglanti:
         self._kilit = asyncio.Lock()
         self.kapali = False
         adres = yazici.get_extra_info('peername')
+        self.ip = str(adres[0]) if adres else '?'
         self.uzak = f"{adres[0]}:{adres[1]}" if adres else '?'
+        self.sifreli = yazici.get_extra_info('ssl_object') is not None
 
     async def _yaz(self, veri: bytes):
         if self.kapali:
@@ -105,7 +99,7 @@ class WSBaglanti:
         return fin, opkod, _maske_coz(await self._okuyucu.readexactly(n), maske)
 
     async def al(self) -> Optional[Union[str, bytes]]:
-        """Sıradaki metin (str) ya da ikili (bytes) mesaj; bağlantı kapandıysa None."""
+        """sıradaki metin (str) ya da ikili (bytes) mesaj; bağlantı kapandıysa None"""
         parcalar, tur = [], None
         try:
             while True:
@@ -141,8 +135,16 @@ class WSBaglanti:
             return None
 
 
+ONAY_SAYFASI = (
+    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+    '<title>Telsiz köprüsü</title><body style="font-family:sans-serif;padding:24px">'
+    '<h2>✅ Telsiz köprüsünün sertifikası kabul edildi</h2>'
+    '<p>Bu sekmeyi kapatıp Web Telsiz sayfasına dönün ve <b>Bağlan</b>a basın.</p></body>\n'
+)
+
+
 async def _el_sikis(okuyucu, yazici, yol: str) -> Optional[str]:
-    """Başarılıysa istenen yolu döner; değilse HTTP hatası yazıp None döner."""
+    """başarılıysa istenen yolu döner; değilse http hatası yazıp None döner"""
     try:
         ham = await asyncio.wait_for(okuyucu.readuntil(b'\r\n\r\n'), 5.0)
     except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
@@ -158,11 +160,15 @@ async def _el_sikis(okuyucu, yazici, yol: str) -> Optional[str]:
             k, v = s.split(':', 1)
             basliklar[k.strip().lower()] = v.strip()
 
-    def cevap(durum: str, govde: str = ''):
-        yazici.write(f'HTTP/1.1 {durum}\r\nContent-Length: {len(govde.encode())}\r\n'
+    def cevap(durum: str, govde: str = '', tur: str = 'text/plain; charset=utf-8'):
+        yazici.write(f'HTTP/1.1 {durum}\r\nContent-Type: {tur}\r\nContent-Length: {len(govde.encode())}\r\n'
                      f'Connection: close\r\n\r\n{govde}'.encode())
 
     istenen = urlsplit(hedef).path
+    if yontem == 'GET' and istenen == '/' and 'upgrade' not in basliklar:
+        # web telsiz: tarayıcı kendinden imzalı sertifikayı bu sayfayı açıp onaylayınca wss:// bağlanabilir
+        cevap('200 OK', ONAY_SAYFASI, 'text/html; charset=utf-8')
+        return None
     if yontem != 'GET' or istenen != yol:
         cevap('404 Not Found', f'telsiz köprüsü burada: {yol}\n')
         return None
@@ -177,20 +183,47 @@ async def _el_sikis(okuyucu, yazici, yol: str) -> Optional[str]:
     return istenen
 
 
+def _uzak(yazici) -> str:
+    adres = yazici.get_extra_info('peername')
+    return f'{adres[0]}:{adres[1]}' if adres else '?'
+
+
 async def sunucu_baslat(isleyici: Callable[[WSBaglanti], Awaitable[None]], host: str, port: int,
-                        yol: str = '/telsiz', en_buyuk_mesaj: int = 1 << 20) -> asyncio.AbstractServer:
-    """Her yeni WebSocket bağlantısı için 'isleyici(baglanti)' çağrılır."""
+                        yol: str = '/telsiz', en_buyuk_mesaj: int = 1 << 20,
+                        ssl_baglami: Optional[ssl.SSLContext] = None,
+                        en_cok_baglanti: int = 0,
+                        olay: Optional[Callable[[str, str], None]] = None) -> asyncio.AbstractServer:
+    """her yeni WebSocket bağlantısı için 'isleyici(baglanti)' çağrılır
+
+    ssl_baglami verilirse sunucu wss:// (TLS) konuşur; en_cok_baglanti > 0 ise fazlası 503 alır.
+    """
+    acik = 0
 
     async def _istemci(okuyucu, yazici):
+        nonlocal acik
+        acik += 1
+        if olay is not None:
+            try:
+                olay('info', f'🔌 {_uzak(yazici)}: bağlantı geldi (TCP{"+TLS" if ssl_baglami else ""} tamam)')
+            except Exception:  # noqa: BLE001
+                pass
         try:
+            if en_cok_baglanti and acik > en_cok_baglanti:
+                yazici.write(b'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n'
+                             b'Connection: close\r\n\r\n')
+                return
             if await _el_sikis(okuyucu, yazici, yol) is None:
-                yazici.close()
                 return
             await isleyici(WSBaglanti(okuyucu, yazici, en_buyuk_mesaj))
+        except (ConnectionError, ssl.SSLError):
+            pass
         finally:
+            acik -= 1
             try:
                 yazici.close()
             except Exception:  # noqa: BLE001
                 pass
 
-    return await asyncio.start_server(_istemci, host, port)
+    if ssl_baglami is None:
+        return await asyncio.start_server(_istemci, host, port)
+    return await asyncio.start_server(_istemci, host, port, ssl=ssl_baglami, ssl_handshake_timeout=5.0)

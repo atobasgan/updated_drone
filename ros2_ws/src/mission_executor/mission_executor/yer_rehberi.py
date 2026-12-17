@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-yer_rehberi.py: Çevrimdışı Yer Rehberi (yer adı -> enlem/boylam).
------------------------------------------------------------------
-"Armada'ya git" gibi cümlelerdeki yer adını, config/yerler.json içindeki kayıtlardan
-enlem/boylama çevirir. İnternet (OSM/Nominatim) KULLANMAZ; listede olmayan yer bulunamaz.
-
-İki kullanıcı:
-  - Komut ayrıştırıcı (llm/04_komut_cozucu.py): "X'e git" -> git_koordinat {enlem, boylam}
-  - Yürütücü (executor_node): yakin_yere_git {tur} için aday listesi (en yakını
-    safety.en_yakin_yer seçer; çünkü drone'un konumunu yalnızca yürütücü bilir).
-
-ROS'a bağımlı değildir; dosya yolu ile de yüklenebilir (importlib).
-"""
+"""yer_rehberi.py: çevrimdışı yer rehberi (yer adı -> enlem/boylam)"""
 
 import json
 import os
@@ -20,7 +8,7 @@ import re
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
-# Kaynak ağaçtaki varsayılan dosya (llm/ tarafı ve testler için).
+# kaynak ağaçtaki varsayılan dosya (llm/ tarafı ve testler için)
 VARSAYILAN_DOSYA = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config', 'yerler.json')
 
@@ -35,7 +23,7 @@ class Yer:
 
 
 def yerleri_yukle(yol: Optional[str] = None) -> List[Yer]:
-    """yerler.json'u okur ve doğrular. Hatalı kayıt varsa ValueError (sessiz atlama yok)."""
+    """yerler.json'u okur ve doğrular"""
     yol = yol or VARSAYILAN_DOSYA
     with open(yol, encoding='utf-8') as f:
         veri = json.load(f)
@@ -54,18 +42,14 @@ def yerleri_yukle(yol: Optional[str] = None) -> List[Yer]:
     return yerler
 
 
-# ------------------------------------------------------------------ "X'e git" ayrıştırma
-# Yönelme eki: armada'ya / armadaya / armada ya / kızılay meydanına / odtü'ye
+# "X'e git" ayrıştırma
 _YONELME = r"(?:'|\s)?(?:y?[ae]|n[ae])"
 _IRTIFA = r"(?:\s+(\d+(?:\.\d+)?)\s*m(?:\s+(?:irtifada|yükseklikte|irtifayla))?)?"
 _FIIL = r"\s+(?:git|uç|ilerle|gel)"
 
 
 def yer_komutu_coz(metin: str, yerler: List[Yer]) -> Optional[Tuple[Yer, float]]:
-    """
-    Normalize edilmiş tam cümle "<yer>'e [N m [irtifada]] git" ise (Yer, irtifa_m) döner
-    (irtifa verilmediyse 0.0). Kayıtlı bir yer değilse None (cümle normal akışa devam eder).
-    """
+    """normalize edilmiş tam cümle "<yer>'e [N m [irtifada]] git" ise (yer, irtifa_m) döner"""
     metin = metin.strip()
     for yer in yerler:
         for ad in yer.takma_adlar:
@@ -75,7 +59,7 @@ def yer_komutu_coz(metin: str, yerler: List[Yer]) -> Optional[Tuple[Yer, float]]
     return None
 
 
-# "en yakın hastaneye git" -> 'hastane'. Ekli biçimler elle yazıldı (ünsüz yumuşaması vb.).
+# "en yakın hastaneye git" -> 'hastane'
 TUR_BICIMLERI = {
     'hastane': ('hastaneye',),
     'eczane': ('eczaneye',),
@@ -93,7 +77,7 @@ _TUR_RE = re.compile(
 
 
 def yakin_yer_komutu_coz(metin: str) -> Optional[str]:
-    """'en yakın hastaneye git' -> 'hastane'; eşleşmezse None."""
+    """'en yakın hastaneye git' -> 'hastane'; eşleşmezse None"""
     m = _TUR_RE.fullmatch(metin.strip())
     if not m:
         return None

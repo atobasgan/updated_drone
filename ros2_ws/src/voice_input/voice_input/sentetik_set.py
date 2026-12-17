@@ -30,7 +30,7 @@ VARSAYILAN_SES = os.path.expanduser('~/piper/tr_TR-dfki-medium.onnx')
 
 
 def renkli_gurultu(n, us, rng):
-    """1/f^us gurultu: us=1 pembe, us=2 kahverengi (ruzgar, pervane ugultusu)."""
+    """1/f^us gurultu: us=1 pembe, us=2 kahverengi (ruzgar, pervane ugultusu)"""
     f = np.fft.rfftfreq(n)
     f[0] = f[1]
     s = (rng.normal(size=len(f)) + 1j * rng.normal(size=len(f))) / f ** (us / 2)

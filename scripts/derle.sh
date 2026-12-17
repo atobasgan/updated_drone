@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# ros2_ws'i derler. Ilk derlemede px4_msgs uzun surer.
-#   ./scripts/derle.sh                    # hepsi
-#   ./scripts/derle.sh mission_executor   # sadece bir paket (ve bagimliliklari)
+# ros2_ws'i derler
 set -eo pipefail
 source "$(dirname "$0")/ortam.sh"
 source "/opt/ros/$ROS_DISTRO/setup.bash"

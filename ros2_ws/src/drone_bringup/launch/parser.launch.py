@@ -1,8 +1,4 @@
-"""Faz 2: yalnizca command_parser (/voice/text -> /drone/command).
-
-    ros2 launch drone_bringup parser.launch.py
-    ros2 launch drone_bringup parser.launch.py ft:=true    # Faz 4: fine-tune'lu model, kisa prompt
-"""
+"""faz 2: yalnizca command_parser (/voice/text -> /drone/command)"""
 import os
 
 from ament_index_python.packages import get_package_share_directory

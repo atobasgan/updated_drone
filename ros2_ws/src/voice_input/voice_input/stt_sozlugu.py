@@ -1,31 +1,15 @@
-"""Whisper initial_prompt icin drone sozlugu (DRONE_SOZLUGU.txt: tasarim ve olcumler).
-
-Whisper bir LLM degildir; "dikkatli cevir" gibi talimatlari anlamaz. initial_prompt,
-cozucuye (decoder) "bu kaydin ONCESINDE soylenmis metin" olarak verilir; model hem
-kelimelerine hem de USLUBUNE (emir kipi, rakamla sayi, noktalama) yatkinlasir.
-
-Uc kural (olcumlerden):
-  1. Emir kipi, kisa, noktayla biten cumleler. Whisper Turkcede emirleri anlatiya
-     cevirir ("yüksel" -> "yükseldi", "git" -> "gittik"); ornek emirler bunu duzeltir.
-  2. Sayilar rakamla, ekler kesme isaretsiz ("50 metreye"); "metre" bol gecer
-     (yoksa "meter" yazar).
-  3. 223 token sinirina sigmali. faster-whisper fazlasinin BASINI keser; Turkcede
-     1 token ~2.4 karakter (ı, ş, ğ, ç pahali), yani sinir ~540 karakter, 850 degil.
-     En etkili kisim sondadir (cozulen metne en yakin), zor kelimeler sona.
-"""
+"""whisper initial_prompt icin drone sozlugu (DRONE_SOZLUGU.txt: tasarim ve olcumler)"""
 import warnings
 
-# faster-whisper: previous_tokens[-(max_length // 2 - 1):]  ->  448 // 2 - 1
+# faster-whisper: previous_tokens[-(max_length // 2 - 1):] -> 448 // 2 - 1
 PROMPT_SINIRI = 223
 
-# Siralama bilerek boyle: en ETKILI ve uydurmada en cok kopyalanan kisim SON kisimdir.
-# Sona guvenlik komutlari kondu: ses yokken Whisper sozlugun sonunu "duyarsa" drone kalkmaz,
-# durur (olcumde sonu "Kalk." olan surum gurultuden 11/12 kez "Kalk." uydurdu).
+# siralama bilerek boyle: en etkili ve uydurmada en cok kopyalanan kisim son kisimdir
 DRONE_SOZLUGU = (
-    # 1. kalkis / irtifa / inis. Tek heceli "Kalk." ve "İn." ayri cumle: yoksa "Kal.", "Kon.", "Bin."
+    # 1. kalkis / irtifa / inis
     'Kalkış yap. Kalk. Havalan. Yüksel. Tırman. Yukarı çık. İrtifa al. 50 metreye çık. '
     'Alçal. Aşağı in. İrtifa kaybet. İniş yap. Yere in. İn. '
-    # 2. yonlu ucus (yonelme eki: "sağa", "kuzeye"; Whisper "sağ", "kuzey" yazmasin)
+    # 2. yonlu ucus (yonelme eki: "sağa", "kuzeye"; whisper "sağ", "kuzey" yazmasin)
     'İleri git. Geri git. Sağa git. Sola git. Kuzeye git. Güneye git. Doğuya git. Batıya git. '
     # 3. donus, hiz, bekleme
     'Sağa dön. Sola dön. Saat yönünde 90 derece dön. '
@@ -38,7 +22,7 @@ DRONE_SOZLUGU = (
     'Fren yap. Motorları durdur. İptal. Vazgeç. Üsse dön. Eve dön. Acil dur. Dur.'
 )
 
-# Faz 3'teki ilk surum (olcumlerde karsilastirma icin).
+# faz 3'teki ilk surum (olcumlerde karsilastirma icin)
 ESKI_SOZLUK = (
     'Drone komutları: kalk, kalkış yap, in, iniş yap, yüksel, alçal, metre, '
     'metreye çık, irtifa, ileri, geri, sağa, sola, kuzeye, güneye, doğuya, batıya, '
@@ -50,7 +34,7 @@ SOZLUKLER = {'yeni': DRONE_SOZLUGU, 'eski': ESKI_SOZLUK, 'yok': ''}
 
 
 def sozluk_sec(ad_ya_da_dosya):
-    """'yeni' | 'eski' | 'yok' ya da bir .txt dosyasi (icindeki metin, satirlar birlestirilir)."""
+    """'yeni' | 'eski' | 'yok' ya da bir .txt dosyasi (icindeki metin, satirlar birlestirilir)"""
     if ad_ya_da_dosya in SOZLUKLER:
         return SOZLUKLER[ad_ya_da_dosya]
     with open(ad_ya_da_dosya, encoding='utf-8') as f:
@@ -58,12 +42,12 @@ def sozluk_sec(ad_ya_da_dosya):
 
 
 def token_sayisi(hf_tokenizer, metin):
-    """faster-whisper'in initial_prompt'u kodladigi gibi: ' ' + metin, ozel token yok."""
+    """faster-whisper'in initial_prompt'u kodladigi gibi: ' ' + metin, ozel token yok"""
     return len(hf_tokenizer.encode(' ' + metin.strip(), add_special_tokens=False).ids)
 
 
 def siniri_kontrol_et(hf_tokenizer, metin):
-    """Sinir asilirsa uyar: Whisper metnin BASINI sessizce atar. Token sayisini dondurur."""
+    """sinir asilirsa uyar: whisper metnin basini sessizce atar"""
     n = token_sayisi(hf_tokenizer, metin) if metin else 0
     if n > PROMPT_SINIRI:
         warnings.warn(f'initial_prompt {n} token; Whisper yalnizca son {PROMPT_SINIRI} tokeni '

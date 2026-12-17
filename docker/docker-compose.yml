@@ -1,9 +1,4 @@
-# Servisler: sim (PX4 SITL + Gazebo), agent (MicroXRCEAgent), llm (llama-server), dev (ROS 2 node'lari)
-# Hepsi host agini kullanir: UDP 8888 (agent), 8080 (llama-server), QGC icin 14550.
-#
-#   docker compose -f docker/docker-compose.yml up sim agent llm
-#   docker compose -f docker/docker-compose.yml run --rm dev
-#     (icinde) ./scripts/derle.sh && ros2 launch drone_bringup all.launch.py
+# servisler: sim (PX4 sitl + gazebo), agent (MicroXRCEAgent), llm (llama-server), dev
 x-ortak: &ortak
   build:
     context: ..

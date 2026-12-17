@@ -1,19 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-ADIM 6: UÇTAN UCA DEĞERLENDİRME VE PERFORMANS ÖLÇÜM ARACI (Benchmark)
-====================================================================
-atobasgan/drone reposundaki 'degerlendir.py' mimarisi referans alınarak
-ve Faz 1 (DroneSafetyValidator + DroneCommand dönüşümü) entegrasyonu eklenerek
-hazırlanmıştır.
-
-Ölçülen Metrikler:
-  1. Tam Eşleşme Yüzdesi (%)
-  2. Komut Türü Doğruluğu (%)
-  3. Yanlış Kabul Oranı (%) (Alakasız cümlelere komut üretmeme başarısı)
-  4. Faz 1 ROS 2 & Güvenlik Uyumluluğu (adim_to_msg + DroneSafetyValidator)
-  5. Ortalama ve P95 Gecikme Süreleri (ms) ve Kaynak Dağılımı (acil, hizli_yol, llm, onbellek)
-"""
+"""adım 6: uçtan uca değerlendirme ve performans ölçüm aracı (benchmark)"""
 
 import os
 import sys
@@ -25,7 +12,6 @@ from typing import List, Dict, Any, Tuple
 
 modul_dizini = os.path.dirname(os.path.abspath(__file__))
 
-# 1. Modülleri Yükle
 def _modul_yukle(ad: str, dosya: str):
     yol = os.path.join(modul_dizini, dosya)
     spec = importlib.util.spec_from_file_location(ad, yol)
@@ -41,7 +27,7 @@ KomutCozucu = mod_cozucu.KomutCozucu
 msg_alanlarina = mod_llm.msg_alanlarina
 adim_to_msg = mod_parser.adim_to_msg
 
-# Faz 1 Güvenlik Doğrulayıcısını Yükle
+# faz 1 güvenlik doğrulayıcısını yükle
 try:
     safety_yol = "/home/lenovo/Desktop/deneme/ros2_ws/src/mission_executor/mission_executor/safety.py"
     spec_s = importlib.util.spec_from_file_location("safety", safety_yol)
@@ -53,7 +39,7 @@ except Exception:
 
 
 def kanonik(adimlar: List[Dict[str, Any]]) -> List[Tuple[Tuple[str, Any], ...]]:
-    """Adım sözlüklerini anahtar sırasından bağımsız ve yuvarlanmış olarak karşılaştırır."""
+    """adım sözlüklerini anahtar sırasından bağımsız ve yuvarlanmış olarak karşılaştırır"""
     sonuc = []
     for adim in adimlar:
         temiz = msg_alanlarina(adim)
@@ -75,31 +61,31 @@ def yuzdelik(degerler: List[float], p: float) -> float:
     return sirali[indeks]
 
 
-# Standart Test Veri Seti (Basit, Değişken Hızlı, Süreli, Kuyruklu, Acil)
+# standart test veri seti (basit, değişken hızlı, süreli, kuyruklu, acil)
 VARSAYILAN_TEST_SETI = [
-    # 1. Kalkış & İniş (Varsayılan 3.0m irtifa dahil)
+    # 1. kalkış & iniş (varsayılan 3.0m irtifa dahil)
     {"metin": "kalk", "beklenen": [{"komut": "kalk", "metre": 3.0}], "kuyruk": False},
     {"metin": "on metreye kalk", "beklenen": [{"komut": "kalk", "metre": 10.0}], "kuyruk": False},
     {"metin": "lütfen yere in", "beklenen": [{"komut": "in"}], "kuyruk": False},
-    # 2. Göreli vs Mutlak İrtifa
+    # 2. göreli vs mutlak irtifa
     {"metin": "yirmi metre yüksel", "beklenen": [{"komut": "yuksel", "metre": 20.0}], "kuyruk": False},
     {"metin": "10 metre aşağı in", "beklenen": [{"komut": "alcal", "metre": 10.0}], "kuyruk": False},
     {"metin": "otuz metreye çık", "beklenen": [{"komut": "irtifaya_cik", "metre": 30.0}], "kuyruk": False},
-    # 3. Yönlü Uçuş (Mesafe ve Süre Bazlı)
+    # 3. yönlü uçuş (mesafe ve süre bazlı)
     {"metin": "kuzeye 40 metre git", "beklenen": [{"komut": "git_yon", "yon": "kuzey", "metre": 40.0}], "kuyruk": False},
     {"metin": "doğuya 5 saniye git", "beklenen": [{"komut": "git_yon", "yon": "dogu", "saniye": 5.0, "metre": 25.0}], "kuyruk": False},
-    # 4. Değişken Hız (m/s ve km/saat dönüşümlü)
+    # 4. değişken hız (m/s ve km/saat dönüşümlü)
     {"metin": "36 km/saat hızla kuzeye 40 metre git", "beklenen": [{"komut": "git_yon", "yon": "kuzey", "metre": 40.0, "hiz": 10.0}], "kuyruk": False},
     {"metin": "20 metre ileri 25 km/sa ile git", "beklenen": [{"komut": "git_yon", "yon": "ileri", "metre": 20.0, "hiz": 6.94}], "kuyruk": False},
     {"metin": "8 m/sn hızla 15 metre yüksel", "beklenen": [{"komut": "yuksel", "metre": 15.0, "hiz": 8.0}], "kuyruk": False},
     {"metin": "hızı 10 m/s yap", "beklenen": [{"komut": "hiz_ayarla", "hiz": 10.0}], "kuyruk": False},
-    # 5. Dönüş (Sağ = +, Sol = -)
+    # 5. dönüş (sağ = +, sol = -)
     {"metin": "sağa doksan derece dön", "beklenen": [{"komut": "don", "yon": "sag", "derece": 90.0}], "kuyruk": False},
     {"metin": "45 derece sola dön", "beklenen": [{"komut": "don", "yon": "sol", "derece": -45.0}], "kuyruk": False},
-    # 6. Kuyruk Bağlacı ("sonra", "ardından")
+    # 6. kuyruk bağlacı ("sonra", "ardından")
     {"metin": "sonra batıya 25 metre uç", "beklenen": [{"komut": "git_yon", "yon": "bati", "metre": 25.0}], "kuyruk": True},
     {"metin": "ardından 5 saniye bekle", "beklenen": [{"komut": "bekle", "saniye": 5.0}], "kuyruk": True},
-    # 7. Acil Durdurma
+    # 7. acil durdurma
     {"metin": "acil dur!", "beklenen": [{"komut": "dur"}], "kuyruk": False},
 ]
 
@@ -116,7 +102,7 @@ def degerlendir():
     kaynaklar = Counter()
     tam_eslesen = 0
     guvenlikten_gecen = 0
-    simule_irtifa = 15.0  # Havada 15m irtifada test simülasyonu
+    simule_irtifa = 15.0  # havada 15m irtifada test simülasyonu
 
     for i, ornek in enumerate(VARSAYILAN_TEST_SETI, 1):
         cozum = cozucu.coz(ornek["metin"])
@@ -131,7 +117,7 @@ def degerlendir():
         if eslesti:
             tam_eslesen += 1
 
-        # Faz 1 ROS 2 Mesaj ve Güvenlik Filtresi Kontrolü
+        # faz 1 ros 2 mesaj ve güvenlik filtresi kontrolü
         ros_gecerli = True
         guvenlik_mesaj = "OK"
         for adim in cozum.adimlar:

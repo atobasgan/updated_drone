@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Sohbet arayüzünü denemek için SAHTE sunucu (gerçek LLM/drone yok).
-
-Çalıştır:  python3 sunucu.py          (8000 portu)
-Emülatör:  http://10.0.2.2:8000       Gerçek telefon: http://<bilgisayar-ip>:8000
-Sözleşme:  mobil/SOHBET_API.md
-"""
+"""sohbet arayüzünü denemek için sahte sunucu (gerçek LLM/drone yok)"""
 import json
 import re
 import time
@@ -24,7 +19,7 @@ def adimlar(mesaj: str):
 
 class Isleyici(BaseHTTPRequestHandler):
     def oku(self) -> bytes:
-        """Content-Length'li ya da chunked gövdeyi oku."""
+        """content-length'li ya da chunked gövdeyi oku"""
         if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
             veri = b""
             while True:

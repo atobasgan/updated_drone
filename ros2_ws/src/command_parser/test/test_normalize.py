@@ -1,4 +1,4 @@
-"""Gorev 2.1: en az 40 ornekli normalizasyon testi."""
+"""gorev 2.1: en az 40 ornekli normalizasyon testi"""
 import pytest
 
 from command_parser.normalize import normalize, tr_kucuk
@@ -49,13 +49,13 @@ ORNEKLER = [
     ('90° sağa dön', '90 ° sağa dön'),
     ('kırk beş dereceye dön', '45 ° dön'),
     ('5 sn bekle', '5 saniye bekle'),
-    # zaman ve hiz: carpma/bolme LLM'e birakilmaz (Faz 4)
+    # zaman ve hiz: carpma/bolme llm'e birakilmaz (faz 4)
     ('bir dakika bekle', '60 saniye bekle'),
-    # "bir elli metre" = "bi elli": yaklasik 50, 51 DEGIL (51 = "elli bir")
+    # "bir elli metre" = "bi elli": yaklasik 50, 51 degil (51 = "elli bir")
     ('bir elli metre yüksel', 'bir 50 m yüksel'),
     ('bir yirmiye çık', "bir 20'ye çık"),
     ('elli bir metre', '51 m'),
-    # "ondan sonra" baglactir, 10'dan sonra degil; Whisper'in "meter" yazimi da birimdir
+    # "ondan sonra" baglactir, 10'dan sonra degil; whisper'in "meter" yazimi da birimdir
     ('ondan sonra on metre alçal', 'ondan sonra 10 m alçal'),
     ('onda bekle', 'onda bekle'),
     ('on metreden sonra', "10 m'den sonra"),

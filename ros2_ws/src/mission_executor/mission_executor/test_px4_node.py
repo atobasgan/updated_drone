@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-test_px4_node.py
-================
-Görev 1.3 Kontrol Test Düğümü:
-PX4Interface sınıfını başlatır, subscriber'ları dinler, anlık konumu ekrana basar
-ve koordinat dönüşüm fonksiyonlarını test eder.
-"""
+"""görev 1.3 test düğümü: konumu basar, dönüşümleri dener"""
 
 import rclpy
 from rclpy.node import Node
@@ -21,20 +15,19 @@ class TestPX4Node(Node):
 
         self.px4 = PX4Interface(self)
 
-        # 1 Hz timer ile durum raporu bas
+        # 1 hz timer ile durum raporu bas
         self.timer = self.create_timer(1.0, self._timer_callback)
         self.sayac = 0
 
-        # Koordinat dönüşüm testi yap ve logla
         self._test_donusumler()
 
     def _test_donusumler(self):
         self.get_logger().info("--- [KOORDİNAT DÖNÜŞÜM TESTLERİ] ---")
-        # 1. Gövde -> NED testi (Drone 90 derece doğuya bakarken 10m ileri gitme emri)
+        # 1. gövde -> ned testi (drone 90 derece doğuya bakarken 10m ileri gitme emri)
         dx, dy = PX4Interface.govde_to_ned(ileri=10.0, sag=0.0, yaw=math.radians(90))
         self.get_logger().info(f"Test 1 (Yaw: 90°, İleri: 10m) -> Hedef NED: dX={dx:.2f}m (Kuzey), dY={dy:.2f}m (Doğu)")
 
-        # 2. GPS -> NED testi (Ankara örnek koordinat)
+        # 2. gps -> ned testi (ankara örnek koordinat)
         ref_lat, ref_lon = 39.9334, 32.8597
         hedef_lat, hedef_lon = 39.9340, 32.8605
         gx, gy = PX4Interface.enlem_boylam_to_ned(hedef_lat, hedef_lon, ref_lat, ref_lon)

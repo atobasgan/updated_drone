@@ -1,10 +1,4 @@
-"""STT motoru: faster-whisper sarmalayici (Gorev 3.2 / 3.3, MIMARI 3.6).
-
-Ayarlar: language='tr' sabit (dil algilama atlanir), beam_size=1, sicaklik 0
-(geri dusme denemesi yok), initial_prompt = drone sozlugu (stt_sozlugu.py; Whisper
-bu kelimelere ve emir kipine yatkinlasir). Sessizlik / Whisper'in bilinen
-uydurmalari bos metin dondurur.
-"""
+"""stt motoru: faster-whisper sarmalayici (gorev 3.2 / 3.3, mimari 3.6)"""
 from dataclasses import dataclass
 import difflib
 import re
@@ -14,18 +8,15 @@ import numpy as np
 
 from .stt_sozlugu import DRONE_SOZLUGU, siniri_kontrol_et  # noqa: F401 (DRONE_SOZLUGU disari)
 
-# Whisper sessizlikte / gurultude bunlari uydurur (Turkce altyazi verisinden).
+# whisper sessizlikte / gurultude bunlari uydurur (turkce altyazi verisinden)
 HALUSINASYONLAR = ('altyazı', 'abone ol', 'izlediğiniz için', 'www.', 'm.k.')
 
 
-# Whisper'in kendi esigi: metin zlib ile bu orandan fazla sikisiyorsa tekrar dongusudur
-# ("5 metre, 5 metre, 5 metre, ..."). sicaklik 0 sabit oldugu icin Whisper yeniden denemez.
+# whisper'in kendi esigi: metin zlib ile bu orandan fazla sikisiyorsa tekrar dongusudur
 TEKRAR_ORANI = 2.4
-# Sozlukten kopya icin no_speech_prob esigi. Olcum (DRONE_SOZLUGU.txt Bolum 7): gurultuden
-# sozlukten kopyalanan cumlelerde 0.58-0.88; 501 konusma segmentinde 0.5'i asan 2 tane (kopya
-# degildi). Pay ince: bu filtre VAD'dan sonra ikinci savunma hattidir.
+# sozlukten kopya icin no_speech_prob esigi
 KOPYA_SESSIZLIK_ESIGI = 0.5
-# Durdurma iceren metin hicbir filtreyle atilmaz: yanlislikla durmak her zaman guvenli.
+# durdurma iceren metin hicbir filtreyle atilmaz: yanlislikla durmak her zaman guvenli
 DURDURMA = frozenset({'dur', 'durdur', 'stop', 'acil', 'iptal', 'vazgeç', 'fren'})
 
 
@@ -35,7 +26,7 @@ def halusinasyon_mu(metin):
 
 
 def _sade(metin):
-    # Turkce kucuk harf: 'İ'.lower() Python'da 'i' + birlesik nokta verir.
+    # turkce kucuk harf: 'İ'.lower() python'da 'i' + birlesik nokta verir
     metin = metin.replace('İ', 'i').replace('I', 'ı').lower()
     return ' '.join(re.sub(r'[^\w\s]', ' ', metin).split())
 
@@ -45,14 +36,13 @@ def durdurma_mi(metin):
 
 
 def sozlukten_kopya_mi(metin, sozluk):
-    """Ses yokken Whisper initial_prompt'tan kelime kopyalar ("Yüksel, irtifa kaybet, irtifa
-    kaybet."); sira karisik olabilir. Butun kelimeleri sozlukte geciyorsa kopya sayilir."""
+    """ses yokken whisper initial_prompt'tan kelime kopyalar"""
     kelimeler = set(_sade(metin).split())
     return bool(kelimeler and sozluk) and kelimeler <= set(_sade(sozluk).split())
 
 
 def aday_ayristir(tanim):
-    """'small:int8', 'large-v3-turbo:float16@cuda', 'kisi/model-ct2' -> (model, hesaplama, cihaz)."""
+    """'small:int8', 'large-v3-turbo:float16@cuda', 'kisi/model-ct2' -> (model, hesaplama, cihaz)"""
     tanim, _, cihaz = tanim.partition('@')
     model, ayrac, hesaplama = tanim.rpartition(':')
     if not ayrac:
@@ -60,29 +50,33 @@ def aday_ayristir(tanim):
     return model, hesaplama, cihaz or 'auto'
 
 
-def segmentleri_suz(segmentler, sozluk=None, sessizlik_esigi=0.6):
-    """Whisper segmentleri -> (metin, atilanlar). Uydurma ve tekrar dongulerini ayiklar.
+def durdurma_parcasi(metin):
+    """tekrarli metinden durdurma iceren ILK cumle ("Yüksel. Acil dur. Acil dur." -> "Acil dur.")"""
+    for parca in re.split(r'(?<=[.!?,])\s', metin):
+        if durdurma_mi(parca):
+            return parca
+    return 'Dur.'
 
-    Durdurma iceren metin atilmaz (DURDURMA): suphede drone durmali, hareket etmemeli.
-    """
+
+def segmentleri_suz(segmentler, sozluk=None, sessizlik_esigi=0.6):
+    """whisper segmentleri -> (metin, atilanlar)"""
     metinler, atilan = [], []
     for s in segmentler:
         metin = s.text.strip()
         if s.compression_ratio > TEKRAR_ORANI:
             atilan.append(f'tekrar: {metin[:40]}')
-            if durdurma_mi(metin):          # "Dur. Dur. Dur. ..." -> bir kez "Dur."
-                metinler.append(re.split(r'(?<=[.!?,])\s', metin)[0])
-        elif s.no_speech_prob > sessizlik_esigi and s.avg_logprob < -1.0:
+            if durdurma_mi(metin):  # "Dur. Dur. Dur. ..." -> bir kez "Dur."
+                metinler.append(durdurma_parcasi(metin))
+        elif s.no_speech_prob > sessizlik_esigi and s.avg_logprob < -1.0 and not durdurma_mi(metin):
             atilan.append(metin)
         elif (s.no_speech_prob > KOPYA_SESSIZLIK_ESIGI and not durdurma_mi(metin)
               and sozlukten_kopya_mi(metin, sozluk)):
-            # Ses yokken sozlukten kopyalanan cumle modele "kolay" gelir (logprob yuksek);
-            # onu yalniz no_speech_prob ele verir.
+            # ses yokken sozlukten kopyalanan cumle modele "kolay" gelir (logprob yuksek)
             atilan.append(f'sözlükten kopya: {metin}')
         else:
             metinler.append(metin)
     metin = ' '.join(m for m in metinler if m)
-    if halusinasyon_mu(metin):
+    if halusinasyon_mu(metin) and not durdurma_mi(metin):  # "Dur, teşekkürler." silinmez
         atilan.append(metin)
         metin = ''
     return metin, atilan
@@ -92,7 +86,7 @@ def segmentleri_suz(segmentler, sozluk=None, sessizlik_esigi=0.6):
 class STTSonucu:
     metin: str
     sure_ms: float
-    atilan: str = ''     # sessizlik / uydurma diye atilan parcalar (log icin)
+    atilan: str = ''  # sessizlik / uydurma diye atilan parcalar (log icin)
 
 
 class FasterWhisperSTT:
@@ -109,7 +103,7 @@ class FasterWhisperSTT:
         self.sessizlik_esigi = sessizlik_esigi
 
     def cevir(self, ornekler):
-        """float32 16 kHz ses -> metin."""
+        """float32 16 kHz ses -> metin"""
         t0 = time.perf_counter()
         segmentler, _ = self.model.transcribe(
             np.asarray(ornekler, np.float32), language=self.dil, beam_size=self.beam_size,
@@ -120,15 +114,12 @@ class FasterWhisperSTT:
         return STTSonucu(metin, (time.perf_counter() - t0) * 1000, ' | '.join(atilan))
 
     def isit(self):
-        """Ilk cagri yavastir (bellek ayirma, cekirdek derleme); acilista bir kez calistir."""
+        """ilk cagri yavastir (bellek ayirma, cekirdek derleme); acilista bir kez calistir"""
         return self.cevir(np.zeros(16000, np.float32)).sure_ms
 
 
 def kelime_farklari(beklenen, duyulan):
-    """Normalize iki cumle arasindaki kelime farklari: [(beklenen, duyulan), ...].
-
-    Eksik kelime ('yüksel', ''), fazla kelime ('', 've'), yanlis ('alçal', 'açal').
-    """
+    """normalize iki cumle arasindaki kelime farklari: [(beklenen, duyulan), ...]"""
     b, d = beklenen.split(), duyulan.split()
     farklar = []
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(a=b, b=d, autojunk=False).get_opcodes():

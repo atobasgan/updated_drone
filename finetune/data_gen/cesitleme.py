@@ -1,14 +1,4 @@
-"""Gorev 4.2: dogal soyleyisler (paraphrase).
-
-sablonlar.py'deki temel kaliplarin gercek konusmadaki halleri:
-  gunluk  : "ya şey bi elli metre yükselsene", "kırk metre kadar yükselir misin"
-  devrik  : "yüksel elli metre", "git kuzeye yüz metre"
-  kibar   : "lütfen ...", "... yapar mısın", "rica etsem ..."
-  dolgu   : "hadi", "tamam şimdi", "eee", "şimdi de"
-Bosluklar ve etiket kurallari sablonlar.py ile aynidir; etiketi yine kod kurar.
-Bu cumleler bir LLM yardimiyla yazildi ve elle gozden gecirildi (MIMARI 7, yontem 2).
-Daha fazlasi icin: llm_cesitle.py (bir LLM sunucusundan yeni cumle ister, dogrular).
-"""
+"""gorev 4.2: dogal soyleyisler (paraphrase)"""
 
 CESITLEME = {
     'kalk': [
@@ -96,14 +86,14 @@ CESITLEME = {
     ],
 }
 
-# Konusmada komutun basina/sonuna eklenen dolgu sozleri (anlam degismez).
+# konusmada komutun basina/sonuna eklenen dolgu sozleri (anlam degismez)
 DOLGU_BAS = ['tamam', 'şimdi', 'hadi', 'drone', 'tamam şimdi', 'şey', 'evet', 'peki', 'ee', 'bak',
              'hemen', 'haydi', 'şimdi de', 'tamam o zaman', 'pekala']
 DOLGU_SON = ['lütfen', 'hemen', 'hadi', 'bakalım', 'artık', 'şimdi', 'tamam mı']
 
 
 def dolgu_ekle(rng, cumle):
-    """'eve dön' -> 'tamam şimdi eve dön' ya da 'eve dön lütfen'."""
+    """'eve dön' -> 'tamam şimdi eve dön' ya da 'eve dön lütfen'"""
     if rng.random() < 0.6:
         return f'{rng.choice(DOLGU_BAS)} {cumle}'
     return f'{cumle} {rng.choice(DOLGU_SON)}'

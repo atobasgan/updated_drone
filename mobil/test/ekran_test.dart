@@ -1,12 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:telsiz/app.dart';
+import 'package:drone_voice_control/app.dart';
 
 void main() {
   testWidgets('bas-konuş tuşu dokunduğun anda tepki verir', (tester) async {
     await tester.pumpWidget(const TelsizUygulamasi());
     expect(find.text('BAS KONUŞ'), findsOneWidget);
 
-    // Parmağı tuşa koy: uzun basma beklemeden hemen "KONUŞ" olmalı.
     final parmak = await tester.startGesture(tester.getCenter(find.text('BAS KONUŞ')));
     await tester.pump();
     expect(find.text('KONUŞ'), findsOneWidget);

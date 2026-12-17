@@ -1,19 +1,19 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show HandshakeException, SocketException, HttpClient, Platform, SecurityContext, TlsException, X509Certificate;
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart';
+import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../durum/modeller.dart';
 import '../protokol/baglanti_adresi.dart';
 import '../protokol/mesajlar.dart';
 
-/// Yer istasyonuyla bağlantı (testlerde sahtesi kullanılır).
 abstract class TelsizBaglantisi {
   ValueListenable<BaglantiDurumu> get durum;
   Stream<Map<String, dynamic>> get mesajlar;
 
-  /// Son ölçülen gidiş-dönüş süresi.
   int? get pingMs;
   String? get sonHata;
 
@@ -23,24 +23,32 @@ abstract class TelsizBaglantisi {
   void sesGonder(Uint8List cerceve);
 }
 
-typedef KanalAcici = WebSocketChannel Function(Uri uri);
+typedef KanalAcici = WebSocketChannel Function(BaglantiAdresi adres);
 
-/// WebSocket istemcisi:
-///  - açılışta "merhaba" (token + rol), "hos_geldin" gelince bağlı sayılır
-///  - 1 sn'de bir ping; 4 sn hiç mesaj gelmezse bağlantı ölü sayılır
-///  - kopunca 1, 2, 4, 8 sn aralıklarla yeniden bağlanır (kullanıcı koparmadıkça)
+/// Sertifikanın (DER) SHA-256 özeti beklenen parmak izi (ya da öneki) ile eşleşiyor mu.
+bool parmakIziUyusur(List<int> der, String beklenen) {
+  if (beklenen.length < BaglantiAdresi.enKisaParmakIzi) return false;
+  final izi = sha256.convert(der).toString().toUpperCase();
+  return izi.startsWith(beklenen);
+}
+
 class TelsizIstemcisi implements TelsizBaglantisi {
   TelsizIstemcisi({
     KanalAcici? kanalAcici,
     this.pingAraligi = const Duration(seconds: 1),
     this.olumSuresi = const Duration(seconds: 4),
     this.cihazAdi,
-  }) : _kanalAcici = kanalAcici ?? WebSocketChannel.connect;
+    this.merhabaEk = const {},
+  }) : _ozelKanalAcici = kanalAcici;
 
-  final KanalAcici _kanalAcici;
+  final KanalAcici? _ozelKanalAcici;
+  bool _sertifikaReddedildi = false;
   final Duration pingAraligi;
   final Duration olumSuresi;
   final String? cihazAdi;
+
+  /// 'merhaba' mesajına eklenen/üzerine yazılan alanlar (ör. yönetici girişi: rol + admin_token).
+  final Map<String, Object?> merhabaEk;
 
   final _durum = ValueNotifier(BaglantiDurumu.kopuk);
   final _mesajlar = StreamController<Map<String, dynamic>>.broadcast();
@@ -78,8 +86,9 @@ class TelsizIstemcisi implements TelsizBaglantisi {
     final adres = _adres;
     if (adres == null || !_istenen) return;
     _durum.value = BaglantiDurumu.baglaniyor;
+    _sertifikaReddedildi = false;
     try {
-      final kanal = _kanalAcici(adres.uri);
+      final kanal = (_ozelKanalAcici ?? _kanalAc)(adres);
       await kanal.ready.timeout(const Duration(seconds: 5));
       _kanal = kanal;
       _sonGelen = DateTime.now();
@@ -89,14 +98,53 @@ class TelsizIstemcisi implements TelsizBaglantisi {
         'token': adres.token,
         'rol': _izleyici ? 'izleyici' : 'operator',
         'cihaz': cihazAdi ?? _platformAdi(),
+        ...merhabaEk,
       });
       _pingZamanlayici = Timer.periodic(pingAraligi, (_) => _pingAt());
     } catch (e) {
-      sonHata = 'bağlanılamadı: $e';
+      if (_sertifikaReddedildi) {
+        // olası araya girme (MITM): sessizce yeniden denemek yerine kullanıcıyı uyar
+        sonHata = 'GÜVENLİK: yer istasyonunun sertifikası adresteki parmak izi ile eşleşmiyor. '
+            'Bağlantı kesildi; adresi köprünün terminalinden yeniden kopyalayın.';
+        _istenen = false;
+      } else if (e is HandshakeException || e is TlsException || _tlsHatasiMi(e)) {
+        sonHata = 'TLS el sıkışması başarısız: $e';
+      } else if (e is TimeoutException) {
+        sonHata = 'Yer istasyonuna ulaşılamadı (5 sn zaman aşımı): ${adres.uri.host}:${adres.uri.port}. '
+            'Telefon ve bilgisayar aynı Wi-Fi ağında mı? Ağ cihazlar arası erişimi engelliyor '
+            '(hotspot/misafir ağı) ya da bilgisayarın güvenlik duvarı ${adres.uri.port} portunu kapatıyor olabilir.';
+      } else if (e is SocketException) {
+        sonHata = 'Yer istasyonuna bağlanılamadı (${adres.uri.host}:${adres.uri.port}): '
+            '${e.osError?.message ?? e.message}. Köprü çalışıyor mu, adres güncel mi?';
+      } else {
+        sonHata = 'bağlanılamadı: $e';
+      }
       await _temizle();
       _durum.value = BaglantiDurumu.hata;
       _yenidenPlanla();
     }
+  }
+
+  static bool _tlsHatasiMi(Object e) {
+    final m = '$e';
+    return m.contains('HandshakeException') || m.contains('CERTIFICATE_VERIFY_FAILED');
+  }
+
+  /// wss:// + parmak izi: CA köklerine hiç güvenmeyen bir bağlamla, sunucu sertifikası yalnızca
+  /// SHA-256 parmak izine göre kabul edilir (sertifika sabitleme). Parmak izi yoksa normal CA
+  /// doğrulaması yapılır (ör. gerçek bir alan adı ve Let's Encrypt sertifikası).
+  WebSocketChannel _kanalAc(BaglantiAdresi adres) {
+    if (!adres.guvenli || adres.parmakIzi.isEmpty) {
+      return IOWebSocketChannel.connect(adres.uri, connectTimeout: const Duration(seconds: 5));
+    }
+    final istemci = HttpClient(context: SecurityContext(withTrustedRoots: false))
+      ..connectionTimeout = const Duration(seconds: 5)
+      ..badCertificateCallback = (X509Certificate sertifika, String host, int port) {
+        final uygun = parmakIziUyusur(sertifika.der, adres.parmakIzi);
+        if (!uygun) _sertifikaReddedildi = true;
+        return uygun;
+      };
+    return IOWebSocketChannel.connect(adres.uri, customClient: istemci);
   }
 
   void _gelen(dynamic veri) {
@@ -113,7 +161,6 @@ class TelsizIstemcisi implements TelsizBaglantisi {
         if (t is int) pingMs = DateTime.now().millisecondsSinceEpoch - t;
       case 'hata':
         if (m['kod'] == 'yetkisiz' || m['kod'] == 'surum') {
-          // Token yanlışsa tekrar denemenin anlamı yok.
           sonHata = m['mesaj'] as String?;
           _istenen = false;
         }

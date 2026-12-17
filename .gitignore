@@ -44,3 +44,7 @@ ros2_ws/src/px4_ros_com/
 secrets*
 .vscode/
 .idea/
+
+# QR üretici paketi (./baslat.sh qr-kur)
+.qr_venv/
+logs/

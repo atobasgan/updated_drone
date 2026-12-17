@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""
-Tek Noktadan Canlı Boru Hattı İzleyici ve Loglayıcı (pipeline.log)
-- /voice/stt, /drone/command ve /drone/feedback topiklerine abone olur.
-- Her çalıştırmada pipeline.log dosyasını sıfırlar ('w' modu).
-- Hem ekrana hem de pipeline.log dosyasına anlık (flush=True) yazar.
-"""
+"""tek noktadan canlı boru hattı izleyici ve loglayıcı (pipeline.log)"""
 
 from datetime import datetime
 from pathlib import Path
@@ -40,7 +35,6 @@ def _fark_ms(t_bas, t_son) -> float:
 class PipelineLogger(Node):
     def __init__(self):
         super().__init__("pipeline_logger")
-        # Her çalıştırmada dosyayı sıfırla
         self._dosya = open(LOG_DOSYASI, "w", encoding="utf-8")
         self._yaz(
             f"=== DRONE BORU HATTI LOGU (Başlangıç: {datetime.now().strftime('%H:%M:%S')}) ===\n"

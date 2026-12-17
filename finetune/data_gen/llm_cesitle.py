@@ -36,7 +36,7 @@ Yalnızca JSON dizi döndür: ["cümle 1", "cümle 2", ...]"""
 
 
 def yon_ve_yer_geciyor(norm, adim):
-    """LLM yonu ya da yeri degistirmis mi? ("kuzey" istedik, "güney" yazdi -> at)"""
+    """llm yonu ya da yeri degistirmis mi?"""
     if 'yon' in adim and YONLER[adim['yon']][1] not in norm and YONLER[adim['yon']][0] not in norm:
         return False
     if 'tur' in adim and not any(y.split()[0][:5] in norm for y in YERLER[adim['tur']]):
